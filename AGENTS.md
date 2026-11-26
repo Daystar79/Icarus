@@ -11,6 +11,9 @@ Different pieces of Icarus may be assigned to different AI agents. Follow the bo
 - **Simulacra / Golem is external and authoritative.** It lives at `../Simulacra` (configurable via `SIMULACRA_PATH`). **Do not copy Simulacra into Icarus**, and **do not modify `../Simulacra`** unless explicitly instructed.
 - **Mind-body separation:** Golem deterministically computes elapsed time, physiology, autonomic responses, memory recall, and cues. The SLM (`decide(request)`) **never invents physiological numbers** — it reads the pending request and returns a valid `golem_loop.resolve()` JSON decision.
 - **Target SLM:** Uncensored `mistralai/Ministral-3-3B-Base-2512` (pre-RLHF base model, Apache 2.0). Local base weights live outside Git at `../CustomModel/base_model/Ministral-3-3B-Base/` and ROCm `llama.cpp` at `../CustomModel/llama.cpp/` (override with `LLAMA_CPP_DIR`).
+- **Two-tier model architecture (cast-agnostic base + optional per-character LoRA):**
+  - **Tier 1 — Shared Icarus Base (`icarus-base-q4_k_m.gguf`):** Trained *strictly* on synthetic adult characters (e.g. Grok-generated Golem sessions) + clean Stage 0 replay. **Never include canonical cast logs/databases** (e.g., Talia, Selene, or book characters) in the shared base training set so no single character's voice or memories bleed into other cards.
+  - **Tier 2 — Optional Per-Character Adapter / Dedicated Merge:** A dedicated single-character SLM or lightweight LoRA adapter (`--lora`) may be trained on top of the merged Icarus base using *only* that specific character's approved Golem database/logs, kept strictly separate from the shared base weights.
 - **Host hardware (for training/quantization):** AMD Ryzen 7 5800XT + AMD Radeon RX 6800 XT (16GB VRAM, Navi 21 `gfx1030`, ROCm 6.2, `HSA_OVERRIDE_GFX_VERSION=10.3.0`).
 
 ---
@@ -19,12 +22,12 @@ Different pieces of Icarus may be assigned to different AI agents. Follow the bo
 
 When assigned a task, stay scoped to your workstream's files and respect the interfaces between streams:
 
-| Workstream | Owned Paths | Responsibilities |
-| :--- | :--- | :--- |
-| **A. Data Ingestion & Roleplay Generation** | `training/sim_gen/`, `training/prepare_dataset.py`, `training/SIMULACRA_DATASET_PROMPT.md` | Export existing Simulacra/Golem SQLite DBs & logs (`export_golem_logs.py`); generate consenting-adult roleplay episodes via `sim_arena.py` against Grok Build (xAI OpenAI-compatible API); validate & mix `sim_decide`, `sim_render_chat`, and Stage 0 replay. |
-| **B. SLM Fine-Tuning & GGUF Export** | `training/train_lora.py`, `training/merge_and_export.py`, `training/chat_template.jinja` | LoRA SFT on `Ministral-3-3B-Base-2512` with multi-turn assistant-only loss masking; audit Stage 0 replay to avoid re-introducing RLHF refusals; merge LoRA and quantize to `Q4_K_M` GGUF (~2.1 GB). |
-| **C. Python Persistent Loop & SLM Host** | `icarus/`, `tests/` | Bind `golem_loop.wake_character(db, decide, ...)` to local SLMs (`llama-server`, LM Studio) or OpenAI-compatible endpoints; maintain request compaction, `split_cache=True` KV-cache prefix support, GBNF grammar (`icarus/gbnf/golem_decision.gbnf`), `[THINK]` parsing, validation retries, and CLI (`init`, `wake`, `chat`, `daemon`). |
-| **D. Rust Portable / Mobile Layer** | `rust/Cargo.toml`, `rust/crates/icarus-core/`, `rust/crates/icarus-cli/` | Lightweight, FFI-friendly native runtime for portable character bundles (`character.yaml`, `character_log.yaml`, `runtime.sqlite3`, GGUF), decision parsing, and desktop/mobile execution without cloud dependencies. |
+| Workstream | Branch | Owned Paths | Responsibilities |
+| :--- | :--- | :--- | :--- |
+| **A. Data Ingestion & Roleplay Generation** | `stream-a-data` | `training/sim_gen/`, `training/prepare_dataset.py`, `training/SIMULACRA_DATASET_PROMPT.md` | Generate synthetic consenting-adult roleplay episodes via `sim_arena.py` against Grok Build (xAI OpenAI-compatible API); export Golem SQLite DBs (`export_golem_logs.py`, keeping canonical cast strictly separate from shared base training); validate & mix `sim_decide`, `sim_render_chat`, and Stage 0 replay. |
+| **B. SLM Fine-Tuning & GGUF Export** | `stream-b-slm` | `training/train_lora.py`, `training/merge_and_export.py`, `training/chat_template.jinja` | LoRA SFT on `Ministral-3-3B-Base-2512` with multi-turn assistant-only loss masking; audit Stage 0 replay to avoid re-introducing RLHF refusals; merge LoRA and quantize to `Q4_K_M` GGUF (~2.1 GB), plus optional Tier 2 per-character LoRA adapters. |
+| **C. Python Persistent Loop & SLM Host** | `stream-c-loop` | `icarus/`, `tests/` | Bind `golem_loop.wake_character(db, decide, ...)` to local SLMs (`llama-server`, LM Studio) or OpenAI-compatible endpoints; maintain request compaction, `split_cache=True` KV-cache prefix support, GBNF grammar (`icarus/gbnf/golem_decision.gbnf`), `[THINK]` parsing, validation retries, and CLI (`init`, `wake`, `chat`, `daemon`). |
+| **D. Rust Portable / Mobile Layer** | `stream-d-rust` | `rust/Cargo.toml`, `rust/crates/icarus-core/`, `rust/crates/icarus-cli/` | Lightweight, FFI-friendly native runtime for portable character bundles (`character.yaml`, `character_log.yaml`, `runtime.sqlite3`, GGUF), decision parsing, and desktop/mobile execution without cloud dependencies. |
 
 ---
 
