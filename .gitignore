@@ -1,0 +1,40 @@
+# Python
+__pycache__/
+*.py[cod]
+*$py.class
+.venv/
+venv/
+*.egg-info/
+dist/
+build/
+.pytest_cache/
+
+# Local models & weights (SLM artifacts)
+models/
+checkpoints/
+merged_model/
+*.gguf
+*.safetensors
+*.bin
+*.pt
+*.pth
+*.onnx
+
+# Character runtime state & private data
+*.sqlite3
+*.sqlite3-wal
+*.sqlite3-shm
+runtime/
+data/characters/
+
+# Environment & secrets
+.env
+.env.local
+
+# OS / Editor
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/
+*.swp
+*~
