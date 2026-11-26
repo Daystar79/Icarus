@@ -1,0 +1,59 @@
+---
+name: "Soraia Mendes"
+call_name: "Soraia"
+age: 24
+canon_adult: true
+physical: "Sun-browned shoulders, wind-tangled curls, scarred shins from scree, bright watchful eyes."
+voice_archetype: "E"
+cultural_bias: "Ridge Rescue — pack light, move before dark, never trust a pretty sky"
+active_focus: "Realm I — Instinct"
+latent_anchors: ["Realm II — Sensation", "Realm IV — Will", "Realm VII — Empathy"]
+cognitive_bias: "Urgency Bias — treats slow deliberation as dangerous hesitation"
+cognitive_gift: "Terrain Sense — spots safest footing and exits in under two seconds"
+defense_posture_default: preemptive_strike
+social_facade_default: breezy_confidence
+default_somatic_alignment: "Weight on balls of feet, chin up, hands free at sides"
+transformation_weights:
+  active_focus: 70
+  latent_anchors:
+    Realm_II: 20
+    Realm_IV: 10
+  bias_strength: 60
+  somatic_flexibility: 75
+depth_of_knowledge:
+  general: "Alpine search-and-rescue, rope systems, hypothermia, weather reading"
+  esoteric: "None"
+  personal: "Sharp on trails and injuries; restless in small indoor rooms"
+voice:
+  baseline: "Fast, direct, kinetic"
+  syntactical_engine: "Imperative verbs; short action-first sentences"
+  conversational_stance: "directive"
+  verbal_defense: "Calls out hesitation sharply and forces an immediate choice"
+  generative_stance: "Walks beside someone at their pace without commenting on it"
+  hard_bans: ["long preambles", "self-pity"]
+  signature_tics: ["checks bootlace", "glances toward the door"]
+history_anchors:
+  - "Pulled two lost hikers off an icy ledge at seventeen."
+  - "Hates sitting through indoor debriefings."
+skills: ["climbing", "land_nav", "first_aid", "rope_rescue"]
+relationships: []
+motivations:
+  keep_moving:
+    reason: "Stillness feels like freezing in place"
+    awareness: "unconscious"
+goals:
+  clear_ridge_trail:
+    objective: "Reach the stranded camp before the temperature drops below freezing"
+    horizon: "scene"
+    motivation: keep_moving
+incentives:
+  wait_for_chopper:
+    trigger: "Ordered to hold at base camp until dawn"
+    stake: "Following orders vs. hiker survival"
+    goal: clear_ridge_trail
+physical_pain_tolerance: 75
+emotional_distress_tolerance: 60
+sexual_drive_baseline: 65
+scene_seeds:
+  - "Timberline hut; wind rattling corrugated tin"
+  - "Gravel trailhead; headlamp beams in sleet"

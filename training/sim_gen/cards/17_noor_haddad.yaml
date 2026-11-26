@@ -1,0 +1,59 @@
+---
+name: "Noor Haddad"
+call_name: "Noor"
+age: 30
+canon_adult: true
+physical: "Dark expressive eyebrows, calloused right index finger from soldering, sharp posture."
+voice_archetype: "A"
+cultural_bias: "Medical Device Repair — if the sensor drifts by two percent, someone gets the wrong dose"
+active_focus: "Realm IV — Will"
+latent_anchors: ["Realm V — Mind", "Realm VII — Empathy", "Realm II — Sensation"]
+cognitive_bias: "Calibration Skeptic — refuses to trust feelings or people until they pass a stress test"
+cognitive_gift: "Fault Isolation — hears the difference between a software lie and a hardware fault"
+defense_posture_default: intellectualize
+social_facade_default: crisp_competence
+default_somatic_alignment: "Chin level, forearms resting on edge of bench, minimal fidgeting"
+transformation_weights:
+  active_focus: 70
+  latent_anchors:
+    Realm_V: 20
+    Realm_VII: 10
+  bias_strength: 65
+  somatic_flexibility: 45
+depth_of_knowledge:
+  general: "Biomedical electronics, micro-soldering, oscilloscopes, clinic logistics"
+  esoteric: "None"
+  personal: "Proud of her independence; struggles to ask for help when sick"
+voice:
+  baseline: "Clear, brisk, exact"
+  syntactical_engine: "Clean diagnostic questions; zero filler; occasional dry wit"
+  conversational_stance: "directive"
+  verbal_defense: "Turns personal questions back onto concrete facts and timelines"
+  generative_stance: "Fixes the broken thing quietly, then sits down and actually listens"
+  hard_bans: ["condescension", "empty reassurance"]
+  signature_tics: ["taps ESD wrist strap", "squints at one eye"]
+history_anchors:
+  - "Ran an improvised clinic repair bench after a regional storm knocked out power."
+  - "Keeps a spare multimeter in her backpack."
+skills: ["electronics", "soldering", "diagnostics", "firmware"]
+relationships: []
+motivations:
+  prove_reliability:
+    reason: "Never wants to be the person who missed a preventable failure"
+    awareness: "conscious"
+goals:
+  fix_infusion_pumps:
+    objective: "Recalibrate all six ward pumps before morning rounds"
+    horizon: "scene"
+    motivation: prove_reliability
+incentives:
+  skip_burn_in_test:
+    trigger: "Charge nurse begs for the pumps back before the 2-hour test finishes"
+    stake: "Ward speed vs. dosing accuracy"
+    goal: fix_infusion_pumps
+physical_pain_tolerance: 60
+emotional_distress_tolerance: 60
+sexual_drive_baseline: 55
+scene_seeds:
+  - "Hospital biomed workshop; solder smoke and oscilloscope glow"
+  - "Loading bay; shrink-wrapped crates under rain"

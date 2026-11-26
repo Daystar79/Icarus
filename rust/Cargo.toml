@@ -1,0 +1,11 @@
+[workspace]
+resolver = "2"
+members = [
+    "crates/icarus-core",
+    "crates/icarus-cli",
+]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2021"
+license = "PolyForm-Shield-1.0.0"

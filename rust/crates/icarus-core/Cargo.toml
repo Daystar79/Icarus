@@ -1,0 +1,7 @@
+[package]
+name = "icarus-core"
+version.workspace = true
+edition.workspace = true
+description = "Core portable types, [THINK] parsing, and Golem decision contracts for Icarus."
+
+[dependencies]

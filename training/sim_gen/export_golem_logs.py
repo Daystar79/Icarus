@@ -1,0 +1,194 @@
+#!/usr/bin/env python3
+"""
+export_golem_logs.py — Export Simulacra / Golem SQLite logs to SFT JSONL
+========================================================================
+Reads `resolved` events from one or more `golem_loop.py` SQLite databases
+(GrokBot, Muse.AI, local sessions, or sim_arena runs) and writes validated
+`sim_decide` training records to `training_data/*.jsonl`.
+
+Supports mobile compaction (`--compact-ratio`, default 0.80), which strips
+static `enforcement_rules` / `reply_guidance` boilerplate from most requests
+while preserving full payloads on the remainder.
+"""
+
+import argparse
+import copy
+import json
+import random
+import sqlite3
+import sys
+from pathlib import Path
+from typing import Any, Dict, List, Optional
+
+ROOT_DIR = Path(__file__).resolve().parent.parent
+if str(ROOT_DIR) not in sys.path:
+    sys.path.insert(0, str(ROOT_DIR))
+
+import prepare_dataset  # noqa: E402
+
+SYSTEM_PROMPT_COMPACT = (
+    "You are the Simulacra cognitive decision engine inside the Golem loop. "
+    "Read identity_anchor, tick, maintenance_needs, and recent context. "
+    "Never invent physiological numbers. Output a single valid golem_loop.resolve() JSON object "
+    "matching event.id (with optional leading [THINK]...[/THINK] reasoning)."
+)
+
+SYSTEM_PROMPT_FULL = (
+    "You are the Simulacra cognitive decision engine inside the Golem loop. "
+    "Start from identity_anchor (voice, hard_bans, conversational_stance, cognitive_bias, cognitive_gift). "
+    "Use tick.psychosomatic_snapshot and maintenance_needs as ground truth—never invent bodily numbers. "
+    "Keep host_notes and recalled_memories private unless this character has reason to disclose them. "
+    "Obey behavior_guidance and reply_guidance. Output a single valid golem_loop.resolve() JSON object "
+    "matching event.id (with optional leading [THINK]...[/THINK] reasoning)."
+)
+
+STATIC_GUIDANCE_KEYS = (
+    "identity_first_rule",
+    "enforcement_rules",
+    "body_pressure_is_not_an_action_order",
+    "avoid_automatic_echo_or_repetition",
+)
+
+
+def compact_request(req: Dict[str, Any]) -> Dict[str, Any]:
+    """Strips static instruction boilerplate for fast mobile prefill while keeping live state."""
+    out = copy.deepcopy(req)
+    out.pop("reply_guidance", None)
+    bg = out.get("behavior_guidance")
+    if isinstance(bg, dict):
+        for key in STATIC_GUIDANCE_KEYS:
+            bg.pop(key, None)
+        if not bg:
+            out.pop("behavior_guidance", None)
+    return out
+
+
+def collect_db_paths(dbs: List[Path], db_dirs: List[Path]) -> List[Path]:
+    found: List[Path] = []
+    seen = set()
+    for p in dbs:
+        rp = p.resolve()
+        if rp.is_file() and rp not in seen:
+            seen.add(rp)
+            found.append(rp)
+    for d in db_dirs:
+        if d.is_dir():
+            for p in sorted(d.rglob("*.sqlite3")):
+                rp = p.resolve()
+                if rp.is_file() and rp not in seen:
+                    seen.add(rp)
+                    found.append(rp)
+    return found
+
+
+def export_database(
+    db_path: Path,
+    rng: random.Random,
+    compact_ratio: float,
+) -> tuple[List[Dict[str, Any]], int]:
+    """Extracts and validates resolved events from one Golem SQLite database."""
+    records: List[Dict[str, Any]] = []
+    rejected = 0
+
+    conn = sqlite3.connect(f"file:{db_path}?mode=ro", uri=True)
+    conn.row_factory = sqlite3.Row
+    try:
+        rows = conn.execute(
+            "SELECT id, request, decision FROM events "
+            "WHERE status = 'resolved' AND request IS NOT NULL AND decision IS NOT NULL "
+            "ORDER BY due, rowid"
+        ).fetchall()
+    finally:
+        conn.close()
+
+    for row in rows:
+        try:
+            req = json.loads(row["request"])
+            dec = json.loads(row["decision"])
+        except json.JSONDecodeError:
+            rejected += 1
+            continue
+
+        if not isinstance(req, dict) or not isinstance(dec, dict):
+            rejected += 1
+            continue
+
+        # Preserve optional private reasoning if stored separately by a host, without leaking it into decision JSON
+        think_text: Optional[str] = None
+        if isinstance(dec.get("_think"), str):
+            dec = dict(dec)
+            think_text = dec.pop("_think").strip()
+
+        use_compact = rng.random() < compact_ratio
+        user_req = compact_request(req) if use_compact else req
+        sys_prompt = SYSTEM_PROMPT_COMPACT if use_compact else SYSTEM_PROMPT_FULL
+
+        assistant_content = json.dumps(dec, ensure_ascii=False)
+        if think_text:
+            assistant_content = f"[THINK]{think_text}[/THINK]{assistant_content}"
+
+        char_id = (req.get("identity_anchor") or {}).get("character_id") or (req.get("identity_anchor") or {}).get("name") or db_path.stem
+        event_kind = (req.get("event") or {}).get("kind", "unknown")
+
+        sample = {
+            "task": "sim_decide",
+            "messages": [
+                {"role": "system", "content": sys_prompt},
+                {"role": "user", "content": json.dumps(user_req, ensure_ascii=False)},
+                {"role": "assistant", "content": assistant_content},
+            ],
+            "meta": {
+                "source_db": db_path.name,
+                "character": char_id,
+                "event_id": row["id"],
+                "event_kind": event_kind,
+                "compact": use_compact,
+            },
+        }
+
+        issues = prepare_dataset.validate_simulacra_sample(sample)
+        if issues:
+            rejected += 1
+            print(f"[REJECT] {db_path.name} event={row['id']}: {', '.join(issues)}")
+            continue
+
+        records.append(sample)
+
+    return records, rejected
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(description="Export resolved golem_loop SQLite events to sim_decide JSONL")
+    parser.add_argument("--db", type=Path, action="append", default=[], help="Path to a character .sqlite3 database (repeatable)")
+    parser.add_argument("--db-dir", type=Path, action="append", default=[], help="Directory to scan recursively for *.sqlite3 (repeatable)")
+    parser.add_argument("--out", type=Path, default=ROOT_DIR / "training_data" / "golem_logs.jsonl", help="Output JSONL path")
+    parser.add_argument("--compact-ratio", type=float, default=0.80, help="Fraction of records with static boilerplate stripped for phone prefill (default: 0.80)")
+    parser.add_argument("--seed", type=int, default=42, help="RNG seed for compact vs full split")
+    args = parser.parse_args()
+
+    db_paths = collect_db_paths(args.db, args.db_dir)
+    if not db_paths:
+        print("[ERROR] No .sqlite3 databases found. Pass --db or --db-dir.")
+        return 1
+
+    rng = random.Random(args.seed)
+    all_records: List[Dict[str, Any]] = []
+    total_rejected = 0
+
+    for db_path in db_paths:
+        recs, rej = export_database(db_path, rng, args.compact_ratio)
+        all_records.extend(recs)
+        total_rejected += rej
+        print(f"[*] {db_path}: exported {len(recs)} records ({rej} rejected)")
+
+    args.out.parent.mkdir(parents=True, exist_ok=True)
+    with open(args.out, "w", encoding="utf-8") as f:
+        for rec in all_records:
+            f.write(json.dumps(rec, ensure_ascii=False) + "\n")
+
+    print(f"[DONE] Wrote {len(all_records)} sim_decide records to {args.out} (total rejected: {total_rejected})")
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

@@ -1,0 +1,8 @@
+[package]
+name = "icarus-cli"
+version.workspace = true
+edition.workspace = true
+description = "Native portable CLI shell for Icarus character bundles."
+
+[dependencies]
+icarus-core = { path = "../icarus-core" }
