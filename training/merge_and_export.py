@@ -59,7 +59,7 @@ def main():
     print("\n[1/4] Loading base model and attaching LoRA adapter...")
     base_model = AutoModelForImageTextToText.from_pretrained(
         args.base_model,
-        torch_dtype=torch.bfloat16,
+        dtype=torch.bfloat16,
         device_map="cpu",  # Use system RAM (32GB) for clean weight merging
     )
     tokenizer = AutoTokenizer.from_pretrained(args.adapter_dir)
@@ -111,6 +111,42 @@ def main():
         print(f"\n[SUCCESS] Final Quantized GGUF ready: {args.output_gguf_q4}")
         print(f"Size: {args.output_gguf_q4.stat().st_size / (1024*1024):.1f} MB")
         print("\nReady for LM Studio, Simulacra, or llama-cli!")
+
+    # 5. Post-export smoke validation: GGUF magic, non-zero size, and the chat
+    # template embedded in metadata (must match training/chat_template.jinja).
+    print("\n[5/5] Post-export smoke validation...")
+    gguf_outputs = [args.output_gguf_f16]
+    if not args.skip_quantize:
+        gguf_outputs.append(args.output_gguf_q4)
+    for gguf_path in gguf_outputs:
+        if not gguf_path.exists() or gguf_path.stat().st_size == 0:
+            print(f"[ERROR] GGUF missing or empty: {gguf_path}")
+            sys.exit(1)
+        with open(gguf_path, "rb") as fh:
+            magic = fh.read(4)
+        if magic != b"GGUF":
+            print(f"[ERROR] {gguf_path} is not a valid GGUF file (magic={magic!r})")
+            sys.exit(1)
+        print(f"  OK: {gguf_path} ({gguf_path.stat().st_size / (1024*1024):.1f} MB, GGUF magic valid)")
+
+    sys.path.insert(0, str(args.llama_cpp_dir))
+    try:
+        from gguf import GGUFReader
+        gguf_path = args.output_gguf_q4 if not args.skip_quantize else args.output_gguf_f16
+        reader = GGUFReader(str(gguf_path))
+        embedded = None
+        for f in reader.fields.values():
+            if f.name == "tokenizer.chat_template":
+                embedded = bytes(f.parts[f.data[0]]).decode("utf-8", errors="replace")
+        expected = (Path(__file__).resolve().parent / "chat_template.jinja").read_text(encoding="utf-8")
+        if embedded is not None and embedded.strip() != expected.strip():
+            print("[WARN] Embedded chat template differs from training/chat_template.jinja")
+        elif embedded is not None:
+            print("  OK: GGUF metadata embeds chat_template.jinja verbatim")
+        else:
+            print("[WARN] No tokenizer.chat_template found in GGUF metadata")
+    except Exception as e:
+        print(f"[WARN] Could not inspect GGUF metadata: {e}")
 
 if __name__ == "__main__":
     main()

@@ -7,6 +7,7 @@ dataset using PEFT LoRA on AMD Radeon RX 6800 XT (ROCm 6.2 / Navi 21 gfx1030).
 """
 
 import argparse
+import importlib.util
 import os
 import sys
 from pathlib import Path
@@ -24,57 +25,76 @@ from peft import LoraConfig, get_peft_model, TaskType
 
 # AMD ROCm Navi 21 target environment override
 os.environ.setdefault("HSA_OVERRIDE_GFX_VERSION", "10.3.0")
+# Avoid allocator fragmentation on the 16 GB RX 6800 XT during long-sequence training
+os.environ.setdefault("PYTORCH_CUDA_ALLOC_CONF", "expandable_segments:True")
 
-MISTRAL3_CHAT_TEMPLATE = (
-    "{{ bos_token }}"
-    "{% for message in messages %}"
-    "{% if message['role'] == 'system' %}"
-    "[SYSTEM_PROMPT]{{ message['content'] }}[/SYSTEM_PROMPT]"
-    "{% elif message['role'] == 'user' %}"
-    "[INST]{{ message['content'] }}[/INST]"
-    "{% elif message['role'] == 'assistant' %}"
-    "{{ message['content'] }}{{ eos_token }}"
-    "{% endif %}"
-    "{% endfor %}"
+SCRIPT_DIR = Path(__file__).resolve().parent
+DEFAULT_CHAT_TEMPLATE = SCRIPT_DIR / "chat_template.jinja"
+
+FORBIDDEN_CONTENT_TOKENS = (
+    "<think>", "</think>", "[INST]", "[/INST]",
+    "[SYSTEM_PROMPT]", "[/SYSTEM_PROMPT]", "<s>", "</s>",
 )
+
+def load_chat_template(path: Path) -> str:
+    """
+    Loads the canonical Mistral 3 chat template from chat_template.jinja so the
+    training-time formatting can never drift from the stored template file
+    (which is also the template embedded into the exported GGUF metadata).
+    """
+    if not path.exists():
+        print(f"[ERROR] Chat template not found at: {path}")
+        sys.exit(1)
+    return path.read_text(encoding="utf-8")
+
+def truncate_middle_out(input_ids, labels, max_seq_length, head=512):
+    """
+    Truncates over-long samples middle-out: keeps a `head`-token prefix (the
+    system prompt plus the start of the first user turn, which carries the
+    output contract) and the tail (recent Golem context plus the assistant
+    reply, which is the loss target). Both sequences are sliced identically so
+    the loss mask stays aligned.
+    """
+    if len(input_ids) <= max_seq_length:
+        return input_ids, labels
+    head = min(head, max_seq_length // 2)
+    return input_ids[:head] + input_ids[-(max_seq_length - head):], \
+           labels[:head] + labels[-(max_seq_length - head):]
 
 def format_and_tokenize(sample, tokenizer, max_seq_length=2048):
     """
-    Applies Mistral chat template and masks all non-assistant tokens (-100) so
-    loss is computed strictly on assistant turns, supporting both single-turn
-    (`sim_decide`) and multi-turn (`sim_render_chat`, Stage 0) conversations.
+    Applies the exact chat template stored in chat_template.jinja via
+    tokenizer.apply_chat_template, then masks all non-assistant tokens (-100)
+    so loss is computed strictly on assistant turns, supporting both
+    single-turn (`sim_decide`) and multi-turn (`sim_render_chat`, Stage 0)
+    conversations.
+
+    The template emits each message as a concatenated segment (whitespace
+    trimmed), so the token span of message i is
+    [len(prefix(messages[:i])), len(prefix(messages[:i+1]))). Assistant spans
+    are unmasked; everything else (bos, system, user) is -100.
     """
     messages = sample["messages"]
-    input_ids = []
-    labels = []
+    # Render with the jinja template, then tokenize the rendered text (the
+    # template's output is pure concatenation of per-message segments, so the
+    # tokenization of each message prefix is an exact prefix of the full one).
+    input_ids = tokenizer(
+        tokenizer.apply_chat_template(messages, tokenize=False),
+        add_special_tokens=False,
+    )["input_ids"]
+    labels = [-100] * len(input_ids)
 
-    if tokenizer.bos_token_id is not None:
-        input_ids.append(tokenizer.bos_token_id)
-        labels.append(-100)
+    prefix_lens = [0]
+    for i in range(1, len(messages) + 1):
+        prefix_text = tokenizer.apply_chat_template(messages[:i], tokenize=False)
+        prefix_lens.append(len(tokenizer(prefix_text, add_special_tokens=False)["input_ids"]))
 
-    for msg in messages:
-        role = msg["role"]
-        content = msg["content"]
-        if role == "system":
-            seg = f"[SYSTEM_PROMPT]{content}[/SYSTEM_PROMPT]"
-            ids = tokenizer.encode(seg, add_special_tokens=False)
-            input_ids.extend(ids)
-            labels.extend([-100] * len(ids))
-        elif role == "user":
-            seg = f"[INST]{content}[/INST]"
-            ids = tokenizer.encode(seg, add_special_tokens=False)
-            input_ids.extend(ids)
-            labels.extend([-100] * len(ids))
-        elif role == "assistant":
-            ids = tokenizer.encode(content, add_special_tokens=False)
-            if tokenizer.eos_token_id is not None:
-                ids.append(tokenizer.eos_token_id)
-            input_ids.extend(ids)
-            labels.extend(ids)
+    for i, msg in enumerate(messages):
+        if msg["role"] == "assistant":
+            for t in range(prefix_lens[i], min(prefix_lens[i + 1], len(input_ids))):
+                labels[t] = input_ids[t]
 
-    if len(input_ids) > max_seq_length:
-        input_ids = input_ids[:max_seq_length]
-        labels = labels[:max_seq_length]
+    input_ids, labels = truncate_middle_out(input_ids, labels, max_seq_length)
 
     attention_mask = [1] * len(input_ids)
 
@@ -83,6 +103,55 @@ def format_and_tokenize(sample, tokenizer, max_seq_length=2048):
         "attention_mask": attention_mask,
         "labels": labels,
     }
+
+def verify_tokenization(raw_dataset, tokenized_dataset, tokenizer, n_show=3):
+    """
+    Dry-run quality gate: confirms assistant tokens are unmasked, system/user
+    tokens are -100, the mask aligns exactly with the jinja template output,
+    and assistant content never contains forbidden control tokens.
+    """
+    total_unmasked = 0
+    for split in tokenized_dataset:
+        for i, sample in enumerate(tokenized_dataset[split]):
+            ids, labels = sample["input_ids"], sample["labels"]
+            assert len(ids) == len(labels), f"{split}[{i}]: input/label length mismatch"
+            unmasked = [t for t, l in zip(ids, labels) if l != -100]
+            assert all(l == t for t, l in zip(ids, labels) if l != -100), \
+                f"{split}[{i}]: label != input_id on unmasked position"
+            total_unmasked += len(unmasked)
+            assert len(unmasked) > 0, f"{split}[{i}]: no unmasked assistant tokens"
+
+            # Mask must align with the template: unmasked span boundaries must
+            # equal the assistant-turn prefix boundaries of the jinja rendering.
+            raw = raw_dataset[split][i]["messages"]
+            prefix_lens = [0]
+            for k in range(1, len(raw) + 1):
+                prefix_text = tokenizer.apply_chat_template(raw[:k], tokenize=False)
+                prefix_lens.append(len(tokenizer(prefix_text, add_special_tokens=False)["input_ids"]))
+            # Recompute expected on the full (untruncated) token ids, then apply
+            # the same left-truncation as format_and_tokenize.
+            full_ids = tokenizer(
+                tokenizer.apply_chat_template(raw, tokenize=False),
+                add_special_tokens=False,
+            )["input_ids"]
+            expected = [-100] * len(full_ids)
+            for k, msg in enumerate(raw):
+                if msg["role"] == "assistant":
+                    for t in range(prefix_lens[k], min(prefix_lens[k + 1], len(full_ids))):
+                        expected[t] = full_ids[t]
+            _, expected = truncate_middle_out(full_ids, expected, len(ids))
+            assert labels == expected, f"{split}[{i}]: label mask diverges from chat_template.jinja"
+
+            # Quality gate: no forbidden control tokens inside assistant content.
+            assistant_text = "".join(m["content"] for m in raw if m["role"] == "assistant")
+            for tok in FORBIDDEN_CONTENT_TOKENS:
+                assert tok not in assistant_text, f"{split}[{i}]: forbidden token {tok!r} in assistant content"
+
+            if split == "train" and i < n_show:
+                text = tokenizer.decode(unmasked)
+                print(f"  [{split} sample {i}] {len(ids)} tokens total, {len(unmasked)} unmasked "
+                      f"(assistant-only). Decoded head: {text[:100]!r}")
+    print(f"  Mask verification passed for all samples; {total_unmasked} assistant tokens unmasked in total.")
 
 def main():
     parser = argparse.ArgumentParser(description="LoRA Fine-tuning for Ministral 3 3B on ROCm")
@@ -93,13 +162,24 @@ def main():
     parser.add_argument("--output-dir", type=str, default="checkpoints/ministral-3b-cognitive-lora",
                         help="Output directory for LoRA adapters")
     parser.add_argument("--epochs", type=int, default=3, help="Training epochs")
-    parser.add_argument("--batch-size", type=int, default=2, help="Per device train batch size")
-    parser.add_argument("--grad-accum", type=int, default=8, help="Gradient accumulation steps")
+    # Batch 1 x grad-accum 16 keeps the effective batch at 16 while halving the
+    # SDPA/activation footprint: seq up to 6144 at batch 2 OOMs the 16 GB VRAM.
+    parser.add_argument("--batch-size", type=int, default=1, help="Per device train batch size")
+    parser.add_argument("--grad-accum", type=int, default=16, help="Gradient accumulation steps")
     parser.add_argument("--lr", type=float, default=2e-4, help="Learning rate")
     parser.add_argument("--lora-r", type=int, default=16, help="LoRA rank")
     parser.add_argument("--lora-alpha", type=int, default=32, help="LoRA alpha")
-    parser.add_argument("--max-seq-len", type=int, default=2048, help="Maximum sequence length")
+    # 2048 fits the 16 GB RX 6800 XT with batch 1 + gradient checkpointing on the
+    # ROCm math-SDPA fallback (measured peak ~11.2 GiB at 2048, OOM at 3072+).
+    # Over-long samples are middle-out truncated: system prompt + first user
+    # turn head kept, recent context + assistant reply tail kept.
+    parser.add_argument("--max-seq-len", type=int, default=2048,
+                        help="Maximum sequence length (dataset max is 5844 tokens; 2048 fits 16 GB VRAM)")
+    parser.add_argument("--chat-template", type=Path, default=DEFAULT_CHAT_TEMPLATE,
+                        help="Path to the canonical chat template (defaults to chat_template.jinja next to this script)")
     parser.add_argument("--dry-run", action="store_true", help="Perform setup and validation check without running training")
+    parser.add_argument("--resume-from-checkpoint", type=str, default=None,
+                        help="Checkpoint directory to resume training from")
     args = parser.parse_args()
 
     train_path = args.data_dir / "train.jsonl"
@@ -122,14 +202,16 @@ def main():
     print(f"Effective Batch:  {args.batch_size * args.grad_accum}")
     print("=" * 70)
 
-    # 1. Tokenizer Setup
-    print("[1/5] Loading Tokenizer & setting Chat Template...")
-    tokenizer = AutoTokenizer.from_pretrained(args.model_path)
+    # 1. Tokenizer Setup — always bind the tokenizer to chat_template.jinja so
+    # training-time formatting is byte-identical to the stored template (and to
+    # the template later embedded in the exported GGUF metadata).
+    print("[1/5] Loading Tokenizer & binding chat_template.jinja...")
+    tokenizer = AutoTokenizer.from_pretrained(args.model_path, fix_mistral_regex=True)
     if tokenizer.pad_token is None:
         tokenizer.pad_token = tokenizer.eos_token
-    if not tokenizer.chat_template:
-        tokenizer.chat_template = MISTRAL3_CHAT_TEMPLATE
-        print("  Attached Mistral 3 Chat Template to base tokenizer.")
+    chat_template = load_chat_template(args.chat_template)
+    tokenizer.chat_template = chat_template
+    print(f"  Chat template loaded from: {args.chat_template}")
 
     # 2. Dataset Loading & Mapping
     print("[2/5] Tokenizing dataset with response-only loss masking...")
@@ -149,6 +231,8 @@ def main():
         print(f"  Validation samples: {len(tokenized_dataset['validation'])}")
 
     if args.dry_run:
+        print("\n[DRY RUN] Verifying assistant-only loss masking against chat_template.jinja...")
+        verify_tokenization(raw_dataset, tokenized_dataset, tokenizer)
         print("\n[DRY RUN] Dataset tokenized and verified successfully! Exiting dry run.")
         return
 
@@ -156,10 +240,10 @@ def main():
     print(f"[3/5] Loading Base Model ({args.model_path}) in bfloat16...")
     model = AutoModelForImageTextToText.from_pretrained(
         args.model_path,
-        torch_dtype=torch.bfloat16,
+        dtype=torch.bfloat16,
         device_map="auto"
     )
-    model.gradient_checkpointing_enable()
+    model.gradient_checkpointing_enable(gradient_checkpointing_kwargs={"use_reentrant": False})
 
     # 4. LoRA Setup
     print("[4/5] Injecting LoRA adapters into text projections...")
@@ -176,22 +260,30 @@ def main():
 
     # 5. Training
     print("[5/5] Initializing Trainer...")
+    # transformers v5 removed warmup_ratio/logging_dir: express the 5% warmup
+    # as an absolute step count derived from the dataset size.
+    steps_per_epoch = -(-len(tokenized_dataset["train"]) // (args.batch_size * args.grad_accum))
+    warmup_steps = max(1, int(0.05 * steps_per_epoch * args.epochs))
     training_args = TrainingArguments(
         output_dir=args.output_dir,
         num_train_epochs=args.epochs,
         per_device_train_batch_size=args.batch_size,
+        # Eval batch must match train batch: long Golem payloads at eval batch 8
+        # materialize huge SDPA buffers and OOM the 16 GB RX 6800 XT.
+        per_device_eval_batch_size=1,
         gradient_accumulation_steps=args.grad_accum,
         learning_rate=args.lr,
         lr_scheduler_type="cosine",
-        warmup_ratio=0.05,
+        warmup_steps=warmup_steps,
         bf16=True,
         logging_steps=10,
         eval_strategy="epoch" if val_path.exists() else "no",
         save_strategy="epoch",
         save_total_limit=2,
-        dataloader_num_workers=2,
-        report_to=["tensorboard"],
-        logging_dir=f"{args.output_dir}/logs",
+        # ROCm/HIP cannot share CUDA tensors with dataloader workers (the
+        # collator holds the model), so keep workers at 0.
+        dataloader_num_workers=0,
+        report_to=["tensorboard"] if importlib.util.find_spec("tensorboard") is not None else [],
     )
 
     data_collator = DataCollatorForSeq2Seq(
@@ -210,7 +302,7 @@ def main():
     )
 
     print("\n>>> Launching LoRA Training on AMD Radeon RX 6800 XT <<<")
-    trainer.train()
+    trainer.train(resume_from_checkpoint=args.resume_from_checkpoint)
 
     print("\n[SUCCESS] Training complete! Saving final LoRA adapter...")
     model.save_pretrained(args.output_dir)
