@@ -6,3 +6,4 @@ description = "Native portable CLI shell for Icarus character bundles."
 
 [dependencies]
 icarus-core = { path = "../icarus-core" }
+serde_json.workspace = true

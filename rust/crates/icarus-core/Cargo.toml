@@ -5,3 +5,5 @@ edition.workspace = true
 description = "Core portable types, [THINK] parsing, and Golem decision contracts for Icarus."
 
 [dependencies]
+serde.workspace = true
+serde_json.workspace = true
