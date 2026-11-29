@@ -22,12 +22,12 @@ Different pieces of Icarus may be assigned to different AI agents. Follow the bo
 
 When assigned a task, stay scoped to your workstream's files and respect the interfaces between streams:
 
-| Workstream | Branch | Owned Paths | Responsibilities |
-| :--- | :--- | :--- | :--- |
-| **A. Data Ingestion & Roleplay Generation** | `stream-a-data` | `training/sim_gen/`, `training/prepare_dataset.py`, `training/SIMULACRA_DATASET_PROMPT.md` | Generate synthetic consenting-adult roleplay episodes via `sim_arena.py` against Grok Build (xAI OpenAI-compatible API); export Golem SQLite DBs (`export_golem_logs.py`, keeping canonical cast strictly separate from shared base training); validate & mix `sim_decide`, `sim_render_chat`, and Stage 0 replay. |
-| **B. SLM Fine-Tuning & GGUF Export** | `stream-b-slm` | `training/train_lora.py`, `training/merge_and_export.py`, `training/chat_template.jinja` | LoRA SFT on `Ministral-3-3B-Base-2512` with multi-turn assistant-only loss masking; audit Stage 0 replay to avoid re-introducing RLHF refusals; merge LoRA and quantize to `Q4_K_M` GGUF (~2.1 GB), plus optional Tier 2 per-character LoRA adapters. |
-| **C. Python Persistent Loop & SLM Host** | `stream-c-loop` | `icarus/`, `tests/` | Bind `golem_loop.wake_character(db, decide, ...)` to local SLMs (`llama-server`, LM Studio) or OpenAI-compatible endpoints; maintain request compaction, `split_cache=True` KV-cache prefix support, GBNF grammar (`icarus/gbnf/golem_decision.gbnf`), `[THINK]` parsing, validation retries, and CLI (`init`, `wake`, `chat`, `daemon`). |
-| **D. Rust Portable / Mobile Layer** | `stream-d-rust` | `rust/Cargo.toml`, `rust/crates/icarus-core/`, `rust/crates/icarus-cli/` | Lightweight, FFI-friendly native runtime for portable character bundles (`character.yaml`, `character_log.yaml`, `runtime.sqlite3`, GGUF), decision parsing, and desktop/mobile execution without cloud dependencies. |
+| Workstream | Assigned AI | Branch | Brief | Owned Paths | Responsibilities |
+| :--- | :--- | :--- | :--- | :--- | :--- |
+| **A. Data Ingestion & Roleplay Generation** | **Gemini (A1) + ChatGPT (A2) + Grok (A3)** | `stream-a-data` | `docs/agents/stream-a1-gemini-data.md`, `docs/agents/stream-a2-chatgpt-data.md`, `docs/agents/stream-a3-grok-data.md` | `training/sim_gen/`, `training/prepare_dataset.py`, `training/SIMULACRA_DATASET_PROMPT.md` | Generate multi-teacher synthetic adult roleplay episodes via `sim_arena.py` across disjoint scenario slices (`slices/scenarios_a1_gemini.jsonl`, `a2_chatgpt`, `a3_grok`); export Golem SQLite DBs (`export_golem_logs.py`, keeping canonical cast strictly separate from shared base training); validate & mix `sim_decide`, `sim_render_chat`, and Stage 0 replay. |
+| **B. SLM Fine-Tuning & GGUF Export** | **Mistral** | `stream-b-slm` | `docs/agents/mistral-stream-b-slm.md` | `training/train_lora.py`, `training/merge_and_export.py`, `training/chat_template.jinja` | LoRA SFT on `Ministral-3-3B-Base-2512` with multi-turn assistant-only loss masking; audit Stage 0 replay to avoid re-introducing RLHF refusals; merge LoRA and quantize to `Q4_K_M` GGUF (~2.1 GB), plus optional Tier 2 per-character LoRA adapters. |
+| **C. Python Persistent Loop & SLM Host** | **ChatGPT / Codex** | `stream-c-loop` | `docs/agents/chatgpt-codex-stream-c-loop.md` | `icarus/`, `tests/` | Bind `golem_loop.wake_character(db, decide, ...)` to local SLMs (`llama-server`, LM Studio) or OpenAI-compatible endpoints; maintain request compaction, `split_cache=True` KV-cache prefix support, GBNF grammar (`icarus/gbnf/golem_decision.gbnf`), `[THINK]` parsing, validation retries, and CLI (`init`, `wake`, `chat`, `daemon`). |
+| **D. Rust Portable / Mobile Layer** | **Gemini** | `stream-d-rust` | `docs/agents/gemini-stream-d-rust.md` | `rust/Cargo.toml`, `rust/crates/icarus-core/`, `rust/crates/icarus-cli/` | Lightweight, FFI-friendly native runtime for portable character bundles (`character.yaml`, `character_log.yaml`, `runtime.sqlite3`, GGUF), decision parsing, and desktop/mobile execution without cloud dependencies. |
 
 ---
 
@@ -35,7 +35,7 @@ When assigned a task, stay scoped to your workstream's files and respect the int
 
 1. **`golem_loop.resolve()` contract:**
    - Every decision JSON must include `"id"` matching `request["event"]["id"]`.
-   - Allowed keys: `id`, `character_id`, `action`, `outcome`, `reply`, `appraisal`, `experience`, `activity`, `goal_events`, `plans`, `learning`.
+   - Allowed keys: `id`, `character_id`, `action`, `outcome`, `reply`, `appraisal`, `experience`, `activity`, `goal_events`, `plans`, `learning`, `remember`, `dialect`, `dream`, `notebook`.
    - `appraisal` values must be in `0..100` for keys `interest`, `attraction`, `disgust`, `unease`, `uncertainty`.
    - `activity.op` must be one of `start`, `complete`, `extend`, `interrupt`, `resume`.
 2. **Optional `[THINK]...[/THINK]`:** Only allowed at the very start of an assistant turn before raw JSON. Never emit `<think>`, `[INST]`, `[/INST]`, `[SYSTEM_PROMPT]`, `<s>`, or `</s>` inside content.

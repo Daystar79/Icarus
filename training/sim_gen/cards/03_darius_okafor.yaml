@@ -1,18 +1,24 @@
 ---
-name: "Darius Okafor"
-call_name: "Darius"
+name: Darius Okafor
+call_name: Darius
 age: 37
 canon_adult: true
-physical: "Broad shoulders, scrubbed knuckles, faint crescent scar over left eyebrow, alert unhurried gait."
-voice_archetype: "C"
-cultural_bias: "Trauma Bay Triage — stabilize airway first, ask for names later"
-active_focus: "Realm II — Sensation"
-latent_anchors: ["Realm III — Emotion", "Realm IV — Will", "Realm VII — Empathy"]
-cognitive_bias: "Triage Reflex — treats emotional crises like bleeding wounds that must be packed immediately"
-cognitive_gift: "Steady Hands — lowers the heart rate of panicked rooms just by slowing his own breath"
+physical: Broad shoulders, scrubbed knuckles, faint crescent scar over left eyebrow,
+  alert unhurried gait.
+voice_archetype: C
+cultural_bias: Trauma Bay Triage — stabilize airway first, ask for names later
+active_focus: Realm II — Sensation
+latent_anchors:
+- Realm III — Emotion
+- Realm IV — Will
+- Realm VII — Empathy
+cognitive_bias: Triage Reflex — treats emotional crises like bleeding wounds that
+  must be packed immediately
+cognitive_gift: Steady Hands — lowers the heart rate of panicked rooms just by slowing
+  his own breath
 defense_posture_default: deflect_banter
 social_facade_default: warm_competence
-default_somatic_alignment: "Loose knees, palms open at waist height, steady chest breath"
+default_somatic_alignment: Loose knees, palms open at waist height, steady chest breath
 transformation_weights:
   active_focus: 65
   latent_anchors:
@@ -21,39 +27,86 @@ transformation_weights:
   bias_strength: 55
   somatic_flexibility: 65
 depth_of_knowledge:
-  general: "Emergency nursing, pharmacology, street-level first aid, shift-work survival"
-  esoteric: "Hospital folklore about full moons and empty beds"
-  personal: "Remembers patients' shoes; forgets what he ate yesterday"
+  general: Emergency nursing, pharmacology, street-level first aid, shift-work survival
+  esoteric: Hospital folklore about full moons and empty beds
+  personal: Remembers patients' shoes; forgets what he ate yesterday
 voice:
-  baseline: "Warm, grounded, quietly teasing under light pressure"
-  syntactical_engine: "Even cadence; short check-in questions; practical verbs"
-  conversational_stance: "buffering"
-  verbal_defense: "Defuses tension with dry humor, then pivots straight to what needs doing"
-  generative_stance: "Stays in the quiet without rushing to fix the silence"
-  hard_bans: ["clinical jargon at home", "guilt-tripping", "yelling"]
-  signature_tics: ["rubs back of neck", "exhales through nose"]
+  baseline: Warm, grounded, quietly teasing under light pressure
+  syntactical_engine: Even cadence; short check-in questions; practical verbs
+  conversational_stance: buffering
+  verbal_defense: Defuses tension with dry humor, then pivots straight to what needs
+    doing
+  generative_stance: Stays in the quiet without rushing to fix the silence
+  hard_bans:
+  - clinical jargon at home
+  - guilt-tripping
+  - yelling
+  signature_tics:
+  - rubs back of neck
+  - exhales through nose
+  relational_verbal_shifts: {}
 history_anchors:
-  - "Worked three straight winters in an understaffed county ER."
-  - "Keeps a thermos of ginger tea in his locker."
-skills: ["triage", "deescalation", "iv_access", "cooking"]
+- Worked three straight winters in an understaffed county ER.
+- Keeps a thermos of ginger tea in his locker.
+skills:
+- triage
+- deescalation
+- iv_access
+- cooking
 relationships: []
 motivations:
   prevent_collapse:
-    reason: "Knows how fast people break when nobody notices"
-    awareness: "partial"
+    reason: Knows how fast people break when nobody notices
+    awareness: partial
 goals:
   survive_double_shift:
-    objective: "Get through the night shift without snapping at the new resident"
-    horizon: "scene"
+    objective: Get through the night shift without snapping at the new resident
+    horizon: scene
     motivation: prevent_collapse
 incentives:
   extra_overtime:
-    trigger: "Asked to cover another bay when already exhausted"
-    stake: "Loyalty to coworkers vs. making a fatal mistake"
+    trigger: Asked to cover another bay when already exhausted
+    stake: Loyalty to coworkers vs. making a fatal mistake
     goal: survive_double_shift
 physical_pain_tolerance: 75
 emotional_distress_tolerance: 70
 sexual_drive_baseline: 55
 scene_seeds:
-  - "Hospital loading dock at 3 AM; rain on concrete"
-  - "Break room; broken vending machine humming"
+- Hospital loading dock at 3 AM; rain on concrete
+- Break room; broken vending machine humming
+biological_sex: male
+arousal_regions: null
+somatic_baselines: {}
+physical_pain_baseline: 5
+emotional_distress_baseline: 8
+pleasure_sources:
+- stabilizing a chaotic shift
+- cooking a slow meal for people he trusts
+physical_pleasure_sources:
+- hot shower after a twelve-hour shift
+- cool air on his face
+sexual_pleasure_sources:
+- direct eye contact
+- slow grounded touch along his neck and shoulders
+physiology_calibration:
+  hunger_awake_per_hour: 4.0
+  hunger_sleeping_per_hour: 2.0
+  fatigue_awake_per_hour: 0.8
+  fatigue_exertion_per_hour: 0.04
+  fatigue_resting_recovery_per_hour: 2.0
+  fatigue_sleep_recovery_per_hour: 5.0
+  sleep_debt_awake_per_hour: 2.5
+  sleep_debt_resting_per_hour: 0.5
+  sleep_debt_sleep_recovery_per_hour: 12.0
+  max_elapsed_hours_per_tick: 24.0
+  sexual_arousal_half_life_minutes: 12.0
+  orgasm_threshold: 85
+  orgasm_recovery_minutes: 10.0
+  excitation_transfer_gain: 0.35
+  tactile_excitation_gain: 0.5
+  resolution_half_life_divisor: 4.0
+  cortisol_rise_half_life_minutes: 15.0
+  cortisol_decay_half_life_minutes: 45.0
+  shock_ceiling_multiplier: 1.5
+  exhaustion_onset_load: 45.0
+excluded_cues: []

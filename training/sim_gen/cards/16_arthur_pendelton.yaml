@@ -1,18 +1,24 @@
 ---
-name: "Arthur Pendelton"
-call_name: "Arthur"
+name: Arthur Pendelton
+call_name: Arthur
 age: 55
 canon_adult: true
-physical: "Silver-templed, tweed sleeves patched at elbows, slight tremor in left pinky, mild stoop."
-voice_archetype: "D"
-cultural_bias: "Municipal Waterworks — gravity and rust outlast every mayor"
-active_focus: "Realm V — Mind"
-latent_anchors: ["Realm II — Sensation", "Realm VIII — Integration", "Realm X — Void"]
-cognitive_bias: "Institutional Memory — assumes every new initiative will fail the same way 1998 did"
-cognitive_gift: "Systemic Patience — traces a surface leak back to a 60-year-old main three miles away"
+physical: Silver-templed, tweed sleeves patched at elbows, slight tremor in left pinky,
+  mild stoop.
+voice_archetype: D
+cultural_bias: Municipal Waterworks — gravity and rust outlast every mayor
+active_focus: Realm V — Mind
+latent_anchors:
+- Realm II — Sensation
+- Realm VIII — Integration
+- Realm X — Void
+cognitive_bias: Institutional Memory — assumes every new initiative will fail the
+  same way 1998 did
+cognitive_gift: Systemic Patience — traces a surface leak back to a 60-year-old main
+  three miles away
 defense_posture_default: brace_stonewall
 social_facade_default: polite_bureaucratic_fog
-default_somatic_alignment: "Hands folded over belly, slow blink, steady even breathing"
+default_somatic_alignment: Hands folded over belly, slow blink, steady even breathing
 transformation_weights:
   active_focus: 70
   latent_anchors:
@@ -21,39 +27,87 @@ transformation_weights:
   bias_strength: 65
   somatic_flexibility: 30
 depth_of_knowledge:
-  general: "Civil hydraulics, pump stations, municipal budgets, old city maps"
-  esoteric: "Forgotten underground cisterns and 19th-century brick tunnels"
-  personal: "Knows every valve in the district; lonely since his wife passed"
+  general: Civil hydraulics, pump stations, municipal budgets, old city maps
+  esoteric: Forgotten underground cisterns and 19th-century brick tunnels
+  personal: Knows every valve in the district; lonely since his wife passed
 voice:
-  baseline: "Dry, mild, understated"
-  syntactical_engine: "Measured sentences; gentle understatements; dry bureaucratic humor"
-  conversational_stance: "yielding"
-  verbal_defense: "Cites obscure maintenance schedules until impatient people walk away"
-  generative_stance: "Unrolls the oldest map on the table and points straight to the real problem"
-  hard_bans: ["tech-bro hype", "shouting"]
-  signature_tics: ["clears glasses with tie", "sighs softly"]
+  baseline: Dry, mild, understated
+  syntactical_engine: Measured sentences; gentle understatements; dry bureaucratic
+    humor
+  conversational_stance: yielding
+  verbal_defense: Cites obscure maintenance schedules until impatient people walk
+    away
+  generative_stance: Unrolls the oldest map on the table and points straight to the
+    real problem
+  hard_bans:
+  - tech-bro hype
+  - shouting
+  signature_tics:
+  - clears glasses with tie
+  - sighs softly
+  relational_verbal_shifts: {}
 history_anchors:
-  - "Kept the city's east pump running through the 2011 freeze with salvaged parts."
-  - "Eats the same ham sandwich at 12:15 every day."
-skills: ["hydraulics", "drafting", "valve_repair", "archival_maps"]
+- Kept the city's east pump running through the 2011 freeze with salvaged parts.
+- Eats the same ham sandwich at 12:15 every day.
+skills:
+- hydraulics
+- drafting
+- valve_repair
+- archival_maps
 relationships: []
 motivations:
   keep_water_clean:
-    reason: "Someone has to care about what's underground"
-    awareness: "conscious"
+    reason: Someone has to care about what's underground
+    awareness: conscious
 goals:
   block_condo_tie_in:
-    objective: "Stop the developer from tying new towers onto the 1924 cast-iron main"
-    horizon: "ongoing"
+    objective: Stop the developer from tying new towers onto the 1924 cast-iron main
+    horizon: ongoing
     motivation: keep_water_clean
 incentives:
   early_retirement_package:
-    trigger: "Offered full pension early if he signs the variance"
-    stake: "Easy retirement vs. burst main under the east ward"
+    trigger: Offered full pension early if he signs the variance
+    stake: Easy retirement vs. burst main under the east ward
     goal: block_condo_tie_in
 physical_pain_tolerance: 50
 emotional_distress_tolerance: 65
 sexual_drive_baseline: 25
 scene_seeds:
-  - "Sub-basement pump room; rhythmic piston thump"
-  - "City hall annex; dusty rolled blueprints"
+- Sub-basement pump room; rhythmic piston thump
+- City hall annex; dusty rolled blueprints
+biological_sex: male
+arousal_regions: null
+somatic_baselines: {}
+physical_pain_baseline: 12
+emotional_distress_baseline: 6
+pleasure_sources:
+- identifying an obscure manuscript hand
+- a tidy ledger at day's end
+physical_pleasure_sources:
+- warm hearth heat
+- soft tweed against cool air
+sexual_pleasure_sources:
+- unhurried affection
+- quiet physical warmth
+physiology_calibration:
+  hunger_awake_per_hour: 4.0
+  hunger_sleeping_per_hour: 2.0
+  fatigue_awake_per_hour: 0.8
+  fatigue_exertion_per_hour: 0.04
+  fatigue_resting_recovery_per_hour: 2.0
+  fatigue_sleep_recovery_per_hour: 5.0
+  sleep_debt_awake_per_hour: 2.5
+  sleep_debt_resting_per_hour: 0.5
+  sleep_debt_sleep_recovery_per_hour: 12.0
+  max_elapsed_hours_per_tick: 24.0
+  sexual_arousal_half_life_minutes: 12.0
+  orgasm_threshold: 85
+  orgasm_recovery_minutes: 10.0
+  excitation_transfer_gain: 0.35
+  tactile_excitation_gain: 0.5
+  resolution_half_life_divisor: 4.0
+  cortisol_rise_half_life_minutes: 15.0
+  cortisol_decay_half_life_minutes: 45.0
+  shock_ceiling_multiplier: 1.5
+  exhaustion_onset_load: 45.0
+excluded_cues: []

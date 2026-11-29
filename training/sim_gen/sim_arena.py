@@ -110,7 +110,8 @@ def call_teacher_api(
         "Never invent physiological numbers or copy 8+ consecutive words from card fields. "
         "Keep host_notes and recalled_memories private unless the character chooses to disclose them. "
         "Respond ONLY with a valid JSON object matching golem_loop.resolve() (id, action, optional reply, "
-        "optional appraisal, optional activity, optional plans, optional goal_events, optional learning). "
+        "optional appraisal, optional activity, optional plans, optional goal_events, optional learning, "
+        "optional remember, optional dialect, optional dream, optional notebook). "
         "You may include an optional '_think' string key for private reasoning."
     )
     payload = {

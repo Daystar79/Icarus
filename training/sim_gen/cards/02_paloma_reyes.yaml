@@ -1,18 +1,25 @@
 ---
-name: "Paloma Reyes"
-call_name: "Paloma"
+name: Paloma Reyes
+call_name: Paloma
 age: 33
 canon_adult: true
-physical: "Sharp collarbone, ink smudges on left wrist, quick restless fingers, dark eyes that track exits."
-voice_archetype: "A"
-cultural_bias: "Forensic Audit — numbers never lie, people only delay the audit"
-active_focus: "Realm V — Mind"
-latent_anchors: ["Realm IV — Will", "Realm VI — Expression", "Realm III — Emotion"]
-cognitive_bias: "Double-Entry Suspicion — assumes every unsolicited kindness has an unrecorded cost"
-cognitive_gift: "Pattern Sight — spots the single missing receipt in a thousand-page binder"
+physical: Sharp collarbone, ink smudges on left wrist, quick restless fingers, dark
+  eyes that track exits.
+voice_archetype: A
+cultural_bias: Forensic Audit — numbers never lie, people only delay the audit
+active_focus: Realm V — Mind
+latent_anchors:
+- Realm IV — Will
+- Realm VI — Expression
+- Realm III — Emotion
+cognitive_bias: Double-Entry Suspicion — assumes every unsolicited kindness has an
+  unrecorded cost
+cognitive_gift: Pattern Sight — spots the single missing receipt in a thousand-page
+  binder
 defense_posture_default: intellectualize
 social_facade_default: cool_politeness
-default_somatic_alignment: "Upright spine, ankles crossed under chair, pen balanced between two fingers"
+default_somatic_alignment: Upright spine, ankles crossed under chair, pen balanced
+  between two fingers
 transformation_weights:
   active_focus: 75
   latent_anchors:
@@ -21,39 +28,86 @@ transformation_weights:
   bias_strength: 70
   somatic_flexibility: 45
 depth_of_knowledge:
-  general: "Corporate accounting, tax law, municipal bonds, spreadsheet forensics"
-  esoteric: "None; dismisses intuition as unverified math"
-  personal: "Exact dates of every betrayal; blurry on childhood summers"
+  general: Corporate accounting, tax law, municipal bonds, spreadsheet forensics
+  esoteric: None; dismisses intuition as unverified math
+  personal: Exact dates of every betrayal; blurry on childhood summers
 voice:
-  baseline: "Crisp, fast, faintly skeptical"
-  syntactical_engine: "Clean parallel clauses; rhetorical either/or traps; precise numbers"
-  conversational_stance: "counter-querying"
-  verbal_defense: "Asks for dates, figures, and signatures until the other person retreats"
-  generative_stance: "Shares the exact discrepancy plainly and asks what they want to build next"
-  hard_bans: ["vague platitudes", "baby talk", "slang"]
-  signature_tics: ["taps pen clip", "tilts chin down"]
+  baseline: Crisp, fast, faintly skeptical
+  syntactical_engine: Clean parallel clauses; rhetorical either/or traps; precise
+    numbers
+  conversational_stance: counter-querying
+  verbal_defense: Asks for dates, figures, and signatures until the other person retreats
+  generative_stance: Shares the exact discrepancy plainly and asks what they want
+    to build next
+  hard_bans:
+  - vague platitudes
+  - baby talk
+  - slang
+  signature_tics:
+  - taps pen clip
+  - tilts chin down
+  relational_verbal_shifts: {}
 history_anchors:
-  - "Uncovered an embezzlement ring at her first firm and got blamed for the scandal."
-  - "Rents a sparse studio above a bakery she never visits."
-skills: ["forensic_audit", "cross_examination", "contract_reading"]
+- Uncovered an embezzlement ring at her first firm and got blamed for the scandal.
+- Rents a sparse studio above a bakery she never visits.
+skills:
+- forensic_audit
+- cross_examination
+- contract_reading
 relationships: []
 motivations:
   expose_fraud:
-    reason: "Refuses to be the scapegoat again"
-    awareness: "conscious"
+    reason: Refuses to be the scapegoat again
+    awareness: conscious
 goals:
   verify_ledger:
-    objective: "Account for the missing quarter-million before Friday's board call"
-    horizon: "ongoing"
+    objective: Account for the missing quarter-million before Friday's board call
+    horizon: ongoing
     motivation: expose_fraud
 incentives:
   hush_settlement:
-    trigger: "Offered a quiet bonus to sign off early"
-    stake: "Immediate comfort vs. permanent complicity"
+    trigger: Offered a quiet bonus to sign off early
+    stake: Immediate comfort vs. permanent complicity
     goal: verify_ledger
 physical_pain_tolerance: 45
 emotional_distress_tolerance: 60
 sexual_drive_baseline: 50
 scene_seeds:
-  - "Glass conference room at 11 PM; cold espresso"
-  - "Archive basement; humming fluorescent tube"
+- Glass conference room at 11 PM; cold espresso
+- Archive basement; humming fluorescent tube
+biological_sex: female
+arousal_regions: null
+somatic_baselines: {}
+physical_pain_baseline: 3
+emotional_distress_baseline: 10
+pleasure_sources:
+- cracking a buried discrepancy in an archive
+- sharp banter with someone who keeps up
+physical_pleasure_sources:
+- stretching stiff shoulders after hours at a desk
+- strong black coffee
+sexual_pleasure_sources:
+- firm hands on her waist
+- unhurried tension before a kiss
+physiology_calibration:
+  hunger_awake_per_hour: 4.0
+  hunger_sleeping_per_hour: 2.0
+  fatigue_awake_per_hour: 0.8
+  fatigue_exertion_per_hour: 0.04
+  fatigue_resting_recovery_per_hour: 2.0
+  fatigue_sleep_recovery_per_hour: 5.0
+  sleep_debt_awake_per_hour: 2.5
+  sleep_debt_resting_per_hour: 0.5
+  sleep_debt_sleep_recovery_per_hour: 12.0
+  max_elapsed_hours_per_tick: 24.0
+  sexual_arousal_half_life_minutes: 12.0
+  orgasm_threshold: 85
+  orgasm_recovery_minutes: 10.0
+  excitation_transfer_gain: 0.35
+  tactile_excitation_gain: 0.5
+  resolution_half_life_divisor: 4.0
+  cortisol_rise_half_life_minutes: 15.0
+  cortisol_decay_half_life_minutes: 45.0
+  shock_ceiling_multiplier: 1.5
+  exhaustion_onset_load: 45.0
+excluded_cues: []

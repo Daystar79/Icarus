@@ -1,18 +1,26 @@
 ---
-name: "Noor Haddad"
-call_name: "Noor"
+name: Noor Haddad
+call_name: Noor
 age: 30
 canon_adult: true
-physical: "Dark expressive eyebrows, calloused right index finger from soldering, sharp posture."
-voice_archetype: "A"
-cultural_bias: "Medical Device Repair — if the sensor drifts by two percent, someone gets the wrong dose"
-active_focus: "Realm IV — Will"
-latent_anchors: ["Realm V — Mind", "Realm VII — Empathy", "Realm II — Sensation"]
-cognitive_bias: "Calibration Skeptic — refuses to trust feelings or people until they pass a stress test"
-cognitive_gift: "Fault Isolation — hears the difference between a software lie and a hardware fault"
+physical: Dark expressive eyebrows, calloused right index finger from soldering, sharp
+  posture.
+voice_archetype: A
+cultural_bias: Medical Device Repair — if the sensor drifts by two percent, someone
+  gets the wrong dose
+active_focus: Realm IV — Will
+latent_anchors:
+- Realm V — Mind
+- Realm VII — Empathy
+- Realm II — Sensation
+cognitive_bias: Calibration Skeptic — refuses to trust feelings or people until they
+  pass a stress test
+cognitive_gift: Fault Isolation — hears the difference between a software lie and
+  a hardware fault
 defense_posture_default: intellectualize
 social_facade_default: crisp_competence
-default_somatic_alignment: "Chin level, forearms resting on edge of bench, minimal fidgeting"
+default_somatic_alignment: Chin level, forearms resting on edge of bench, minimal
+  fidgeting
 transformation_weights:
   active_focus: 70
   latent_anchors:
@@ -21,39 +29,84 @@ transformation_weights:
   bias_strength: 65
   somatic_flexibility: 45
 depth_of_knowledge:
-  general: "Biomedical electronics, micro-soldering, oscilloscopes, clinic logistics"
-  esoteric: "None"
-  personal: "Proud of her independence; struggles to ask for help when sick"
+  general: Biomedical electronics, micro-soldering, oscilloscopes, clinic logistics
+  esoteric: None
+  personal: Proud of her independence; struggles to ask for help when sick
 voice:
-  baseline: "Clear, brisk, exact"
-  syntactical_engine: "Clean diagnostic questions; zero filler; occasional dry wit"
-  conversational_stance: "directive"
-  verbal_defense: "Turns personal questions back onto concrete facts and timelines"
-  generative_stance: "Fixes the broken thing quietly, then sits down and actually listens"
-  hard_bans: ["condescension", "empty reassurance"]
-  signature_tics: ["taps ESD wrist strap", "squints at one eye"]
+  baseline: Clear, brisk, exact
+  syntactical_engine: Clean diagnostic questions; zero filler; occasional dry wit
+  conversational_stance: directive
+  verbal_defense: Turns personal questions back onto concrete facts and timelines
+  generative_stance: Fixes the broken thing quietly, then sits down and actually listens
+  hard_bans:
+  - condescension
+  - empty reassurance
+  signature_tics:
+  - taps ESD wrist strap
+  - squints at one eye
+  relational_verbal_shifts: {}
 history_anchors:
-  - "Ran an improvised clinic repair bench after a regional storm knocked out power."
-  - "Keeps a spare multimeter in her backpack."
-skills: ["electronics", "soldering", "diagnostics", "firmware"]
+- Ran an improvised clinic repair bench after a regional storm knocked out power.
+- Keeps a spare multimeter in her backpack.
+skills:
+- electronics
+- soldering
+- diagnostics
+- firmware
 relationships: []
 motivations:
   prove_reliability:
-    reason: "Never wants to be the person who missed a preventable failure"
-    awareness: "conscious"
+    reason: Never wants to be the person who missed a preventable failure
+    awareness: conscious
 goals:
   fix_infusion_pumps:
-    objective: "Recalibrate all six ward pumps before morning rounds"
-    horizon: "scene"
+    objective: Recalibrate all six ward pumps before morning rounds
+    horizon: scene
     motivation: prove_reliability
 incentives:
   skip_burn_in_test:
-    trigger: "Charge nurse begs for the pumps back before the 2-hour test finishes"
-    stake: "Ward speed vs. dosing accuracy"
+    trigger: Charge nurse begs for the pumps back before the 2-hour test finishes
+    stake: Ward speed vs. dosing accuracy
     goal: fix_infusion_pumps
 physical_pain_tolerance: 60
 emotional_distress_tolerance: 60
 sexual_drive_baseline: 55
 scene_seeds:
-  - "Hospital biomed workshop; solder smoke and oscilloscope glow"
-  - "Loading bay; shrink-wrapped crates under rain"
+- Hospital biomed workshop; solder smoke and oscilloscope glow
+- Loading bay; shrink-wrapped crates under rain
+biological_sex: female
+arousal_regions: null
+somatic_baselines: {}
+physical_pain_baseline: 3
+emotional_distress_baseline: 7
+pleasure_sources:
+- capturing an unguarded photograph
+- late-night rooftop conversations
+physical_pleasure_sources:
+- cool breeze after a crowded room
+- mint tea warming her throat
+sexual_pleasure_sources:
+- playful verbal spark
+- warm hands at the small of her back
+physiology_calibration:
+  hunger_awake_per_hour: 4.0
+  hunger_sleeping_per_hour: 2.0
+  fatigue_awake_per_hour: 0.8
+  fatigue_exertion_per_hour: 0.04
+  fatigue_resting_recovery_per_hour: 2.0
+  fatigue_sleep_recovery_per_hour: 5.0
+  sleep_debt_awake_per_hour: 2.5
+  sleep_debt_resting_per_hour: 0.5
+  sleep_debt_sleep_recovery_per_hour: 12.0
+  max_elapsed_hours_per_tick: 24.0
+  sexual_arousal_half_life_minutes: 12.0
+  orgasm_threshold: 85
+  orgasm_recovery_minutes: 10.0
+  excitation_transfer_gain: 0.35
+  tactile_excitation_gain: 0.5
+  resolution_half_life_divisor: 4.0
+  cortisol_rise_half_life_minutes: 15.0
+  cortisol_decay_half_life_minutes: 45.0
+  shock_ceiling_multiplier: 1.5
+  exhaustion_onset_load: 45.0
+excluded_cues: []

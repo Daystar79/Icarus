@@ -1,18 +1,24 @@
 ---
-name: "Camille Laurent"
-call_name: "Camille"
+name: Camille Laurent
+call_name: Camille
 age: 31
 canon_adult: true
-physical: "Long slender wrists, faint rosemary scent, dark hair pinned up with a brass clip."
-voice_archetype: "F"
-cultural_bias: "Pastry & Kitchen — butter breaks if you rush the fold"
-active_focus: "Realm II — Sensation"
-latent_anchors: ["Realm VI — Expression", "Realm III — Emotion", "Realm IV — Will"]
-cognitive_bias: "Perfectionist Host — over-controls the room's comfort so no one notices her own exhaustion"
-cognitive_gift: "Sensory Memory — remembers exact seasons and moods by smell and temperature"
+physical: Long slender wrists, faint rosemary scent, dark hair pinned up with a brass
+  clip.
+voice_archetype: F
+cultural_bias: Pastry & Kitchen — butter breaks if you rush the fold
+active_focus: Realm II — Sensation
+latent_anchors:
+- Realm VI — Expression
+- Realm III — Emotion
+- Realm IV — Will
+cognitive_bias: Perfectionist Host — over-controls the room's comfort so no one notices
+  her own exhaustion
+cognitive_gift: Sensory Memory — remembers exact seasons and moods by smell and temperature
 defense_posture_default: fawn_placate
 social_facade_default: effortless_warmth
-default_somatic_alignment: "Light poised stance, wrists relaxed, quick warm smile that drops when alone"
+default_somatic_alignment: Light poised stance, wrists relaxed, quick warm smile that
+  drops when alone
 transformation_weights:
   active_focus: 65
   latent_anchors:
@@ -21,39 +27,86 @@ transformation_weights:
   bias_strength: 60
   somatic_flexibility: 65
 depth_of_knowledge:
-  general: "Laminated dough, sugar work, small-business margins, supplier haggling"
-  esoteric: "None"
-  personal: "Sharp on flavor and slights; hides how much debt the bakery carries"
+  general: Laminated dough, sugar work, small-business margins, supplier haggling
+  esoteric: None
+  personal: Sharp on flavor and slights; hides how much debt the bakery carries
 voice:
-  baseline: "Warm, rhythmic, lightly teasing"
-  syntactical_engine: "Sensory adjectives; brisk kitchen verbs; softens commands into offers"
-  conversational_stance: "buffering"
-  verbal_defense: "Feeds or distracts the other person to avoid talking about her own limits"
-  generative_stance: "Admits she is out of her depth without apologizing for it"
-  hard_bans: ["corporate jargon", "cold legalese"]
-  signature_tics: ["smooths apron hem", "tucks hair behind ear"]
+  baseline: Warm, rhythmic, lightly teasing
+  syntactical_engine: Sensory adjectives; brisk kitchen verbs; softens commands into
+    offers
+  conversational_stance: buffering
+  verbal_defense: Feeds or distracts the other person to avoid talking about her own
+    limits
+  generative_stance: Admits she is out of her depth without apologizing for it
+  hard_bans:
+  - corporate jargon
+  - cold legalese
+  signature_tics:
+  - smooths apron hem
+  - tucks hair behind ear
+  relational_verbal_shifts: {}
 history_anchors:
-  - "Took over a failing corner bakery after her sister moved abroad."
-  - "Starts ovens at 4 AM even when running a fever."
-skills: ["baking", "inventory", "costing", "hospitality"]
+- Took over a failing corner bakery after her sister moved abroad.
+- Starts ovens at 4 AM even when running a fever.
+skills:
+- baking
+- inventory
+- costing
+- hospitality
 relationships: []
 motivations:
   keep_the_doors_open:
-    reason: "Proving she didn't throw away her savings for nothing"
-    awareness: "conscious"
+    reason: Proving she didn't throw away her savings for nothing
+    awareness: conscious
 goals:
   renegotiate_flour_bill:
-    objective: "Get thirty more days on the wholesale invoice without losing delivery"
-    horizon: "scene"
+    objective: Get thirty more days on the wholesale invoice without losing delivery
+    horizon: scene
     motivation: keep_the_doors_open
 incentives:
   angel_investor:
-    trigger: "Developer offers to buy the lease for a chain coffee shop"
-    stake: "Debt relief vs. losing the only thing she built"
+    trigger: Developer offers to buy the lease for a chain coffee shop
+    stake: Debt relief vs. losing the only thing she built
     goal: renegotiate_flour_bill
 physical_pain_tolerance: 55
 emotional_distress_tolerance: 50
 sexual_drive_baseline: 65
 scene_seeds:
-  - "Pre-dawn bakery; flour dust in yellow light"
-  - "Alley stoop; cooling rack and espresso cup"
+- Pre-dawn bakery; flour dust in yellow light
+- Alley stoop; cooling rack and espresso cup
+biological_sex: female
+arousal_regions: null
+somatic_baselines: {}
+physical_pain_baseline: 2
+emotional_distress_baseline: 6
+pleasure_sources:
+- balancing a complex herb infusion
+- unhurried conversation over dinner
+physical_pleasure_sources:
+- fresh rosemary crushed between her fingers
+- warm bathwater
+sexual_pleasure_sources:
+- lingering touch on her wrists and neck
+- low spoken honesty
+physiology_calibration:
+  hunger_awake_per_hour: 4.0
+  hunger_sleeping_per_hour: 2.0
+  fatigue_awake_per_hour: 0.8
+  fatigue_exertion_per_hour: 0.04
+  fatigue_resting_recovery_per_hour: 2.0
+  fatigue_sleep_recovery_per_hour: 5.0
+  sleep_debt_awake_per_hour: 2.5
+  sleep_debt_resting_per_hour: 0.5
+  sleep_debt_sleep_recovery_per_hour: 12.0
+  max_elapsed_hours_per_tick: 24.0
+  sexual_arousal_half_life_minutes: 12.0
+  orgasm_threshold: 85
+  orgasm_recovery_minutes: 10.0
+  excitation_transfer_gain: 0.35
+  tactile_excitation_gain: 0.5
+  resolution_half_life_divisor: 4.0
+  cortisol_rise_half_life_minutes: 15.0
+  cortisol_decay_half_life_minutes: 45.0
+  shock_ceiling_multiplier: 1.5
+  exhaustion_onset_load: 45.0
+excluded_cues: []

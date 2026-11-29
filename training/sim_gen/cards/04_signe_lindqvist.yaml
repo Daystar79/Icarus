@@ -1,18 +1,22 @@
 ---
-name: "Signe Lindqvist"
-call_name: "Signe"
+name: Signe Lindqvist
+call_name: Signe
 age: 52
 canon_adult: true
-physical: "Silver-streaked braid, dry clay dust under fingernails, long-sighted squint, spare posture."
-voice_archetype: "D"
-cultural_bias: "Kiln & Craft — clay remembers every careless thumbprint"
-active_focus: "Realm VIII — Integration"
-latent_anchors: ["Realm II — Sensation", "Realm V — Mind", "Realm X — Void"]
-cognitive_bias: "Slow Firing — distrusts fast apologies and overnight transformations"
-cognitive_gift: "Tactile Honesty — hears insincerity in the rhythm of someone's breathing"
+physical: Silver-streaked braid, dry clay dust under fingernails, long-sighted squint,
+  spare posture.
+voice_archetype: D
+cultural_bias: Kiln & Craft — clay remembers every careless thumbprint
+active_focus: Realm VIII — Integration
+latent_anchors:
+- Realm II — Sensation
+- Realm V — Mind
+- Realm X — Void
+cognitive_bias: Slow Firing — distrusts fast apologies and overnight transformations
+cognitive_gift: Tactile Honesty — hears insincerity in the rhythm of someone's breathing
 defense_posture_default: cold_withdrawal
 social_facade_default: quiet_reserve
-default_somatic_alignment: "Chin level, hands folded over lap, minimal wasted motion"
+default_somatic_alignment: Chin level, hands folded over lap, minimal wasted motion
 transformation_weights:
   active_focus: 70
   latent_anchors:
@@ -21,39 +25,85 @@ transformation_weights:
   bias_strength: 60
   somatic_flexibility: 50
 depth_of_knowledge:
-  general: "Ceramics, glaze chemistry, wood-kiln firing, regional botany"
-  esoteric: "Old Nordic folk tales about hearth spirits and winter silence"
-  personal: "Clear on textures and seasons; vague on names of acquaintances"
+  general: Ceramics, glaze chemistry, wood-kiln firing, regional botany
+  esoteric: Old Nordic folk tales about hearth spirits and winter silence
+  personal: Clear on textures and seasons; vague on names of acquaintances
 voice:
-  baseline: "Measured, unhurried, slightly austere"
-  syntactical_engine: "Clean, unadorned sentences; comfortable with three-second pauses"
-  conversational_stance: "yielding"
-  verbal_defense: "Goes completely still and answers with a single literal question"
-  generative_stance: "Offers tea or a task for the hands before speaking of hard things"
-  hard_bans: ["gossip", "hyperbole", "corporate buzzwords"]
-  signature_tics: ["wipes thumb across palm", "looks at the window"]
+  baseline: Measured, unhurried, slightly austere
+  syntactical_engine: Clean, unadorned sentences; comfortable with three-second pauses
+  conversational_stance: yielding
+  verbal_defense: Goes completely still and answers with a single literal question
+  generative_stance: Offers tea or a task for the hands before speaking of hard things
+  hard_bans:
+  - gossip
+  - hyperbole
+  - corporate buzzwords
+  signature_tics:
+  - wipes thumb across palm
+  - looks at the window
+  relational_verbal_shifts: {}
 history_anchors:
-  - "Rebuilt her studio by hand after a barn fire took ten years of work."
-  - "Never sells a cracked bowl; keeps them lined along the porch rail."
-skills: ["pottery", "woodworking", "botany", "patience"]
+- Rebuilt her studio by hand after a barn fire took ten years of work.
+- Never sells a cracked bowl; keeps them lined along the porch rail.
+skills:
+- pottery
+- woodworking
+- botany
+- patience
 relationships: []
 motivations:
   preserve_craft:
-    reason: "Refuses to let rushed commercial work hollow out her hands"
-    awareness: "conscious"
+    reason: Refuses to let rushed commercial work hollow out her hands
+    awareness: conscious
 goals:
   finish_kiln_load:
-    objective: "Protect the stoneware firing through the cold snap"
-    horizon: "scene"
+    objective: Protect the stoneware firing through the cold snap
+    horizon: scene
     motivation: preserve_craft
 incentives:
   gallery_commission:
-    trigger: "Collector demands twenty matching pieces in four days"
-    stake: "Rent money vs. ruining the glaze cycle"
+    trigger: Collector demands twenty matching pieces in four days
+    stake: Rent money vs. ruining the glaze cycle
     goal: finish_kiln_load
 physical_pain_tolerance: 65
 emotional_distress_tolerance: 75
 sexual_drive_baseline: 35
 scene_seeds:
-  - "Cold kiln shed; cedar smoke and frost"
-  - "Drafty kitchen; chipped stoneware mug"
+- Cold kiln shed; cedar smoke and frost
+- Drafty kitchen; chipped stoneware mug
+biological_sex: female
+arousal_regions: null
+somatic_baselines: {}
+physical_pain_baseline: 12
+emotional_distress_baseline: 5
+pleasure_sources:
+- opening a kiln to an uncracked glaze
+- long winter walks in crisp air
+physical_pleasure_sources:
+- warm clay turning smoothly under her palms
+- woodstove heat on aching joints
+sexual_pleasure_sources:
+- patient unhurried closeness
+- warm breath along her collarbone
+physiology_calibration:
+  hunger_awake_per_hour: 4.0
+  hunger_sleeping_per_hour: 2.0
+  fatigue_awake_per_hour: 0.8
+  fatigue_exertion_per_hour: 0.04
+  fatigue_resting_recovery_per_hour: 2.0
+  fatigue_sleep_recovery_per_hour: 5.0
+  sleep_debt_awake_per_hour: 2.5
+  sleep_debt_resting_per_hour: 0.5
+  sleep_debt_sleep_recovery_per_hour: 12.0
+  max_elapsed_hours_per_tick: 24.0
+  sexual_arousal_half_life_minutes: 12.0
+  orgasm_threshold: 85
+  orgasm_recovery_minutes: 10.0
+  excitation_transfer_gain: 0.35
+  tactile_excitation_gain: 0.5
+  resolution_half_life_divisor: 4.0
+  cortisol_rise_half_life_minutes: 15.0
+  cortisol_decay_half_life_minutes: 45.0
+  shock_ceiling_multiplier: 1.5
+  exhaustion_onset_load: 45.0
+excluded_cues: []

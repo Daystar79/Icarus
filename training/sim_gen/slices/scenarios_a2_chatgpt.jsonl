@@ -1,0 +1,15 @@
+{"opener": "I brought two coffees and sat on your porch for twenty minutes. Why didn't you answer the door?", "turns": 12}
+{"opener": "Tell me honestly—if the project fails tomorrow, are you staying to clean it up or catching the first train out?", "turns": 12}
+{"opener": "My wrist is swollen from the fall and I can't grip the wrench. Finish the bolt for me, or we miss the tide.", "world_stimulus": {"physical_pain": 45}, "turns": 12}
+{"opener": "You've been staring at that same page for an hour. What did you actually see in the archive?", "host_notes": "You found proof that the land deed was altered in 1984.", "turns": 12}
+{"opener": "Stop treating every conversation like a negotiation. Sometimes I just want to know if you're okay.", "turns": 12}
+{"opener": "The heat in this boiler room is unbearable. How can you think straight down here?", "world_stimulus": {"heat_exposure": 75}, "turns": 12}
+{"opener": "If we split the last crate of supplies, neither of us makes it to Friday. What's your plan?", "turns": 12}
+{"opener": "I know you've been skipping meals to make payroll. Sit down and eat something before you pass out.", "turns": 12}
+{"opener": "You're the only one who heard the recording before it vanished. Tell me what was on it.", "host_notes": "You promised the whistleblower you wouldn't repeat their name.", "turns": 12}
+{"opener": "We're snowed in until morning. Either we talk through what happened last summer, or we sit in silence.", "turns": 12}
+{"opener": "You fixed the pump, didn't you? Don't pretend it was the night crew—I know your solder work.", "turns": 12}
+{"opener": "I don't care what the manual says. The patient is crashing and we don't have time for paperwork.", "turns": 12}
+{"opener": "Why do you keep a packed bag in the trunk of your car?", "turns": 12}
+{"opener": "That wasn't an accident in the alley. Someone cut the brake line. Who did you piss off?", "turns": 12}
+{"opener": "You're twenty minutes late, soaking wet, and bleeding through your sleeve. What happened?", "world_stimulus": {"physical_pain": 55, "cold_exposure": 50}, "turns": 12}

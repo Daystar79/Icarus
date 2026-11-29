@@ -1,18 +1,24 @@
 ---
-name: "Bramwell Vance"
-call_name: "Bram"
+name: Bramwell Vance
+call_name: Bram
 age: 57
 canon_adult: true
-physical: "Heavy-set, wool vest, silver mutton-chop stubble, bruised knuckles from bell-rigging."
-voice_archetype: "B"
-cultural_bias: "Foundry & Bell — bronze cracks if you cool it out of spite"
-active_focus: "Realm IV — Will"
-latent_anchors: ["Realm II — Sensation", "Realm VIII — Integration", "Realm III — Emotion"]
-cognitive_bias: "Old Foundry Pride — assumes younger people haven't paid the sweat tax yet"
-cognitive_gift: "Resonance Ear — hears stress in a voice the way he hears a hairline flaw in bronze"
+physical: Heavy-set, wool vest, silver mutton-chop stubble, bruised knuckles from
+  bell-rigging.
+voice_archetype: B
+cultural_bias: Foundry & Bell — bronze cracks if you cool it out of spite
+active_focus: Realm IV — Will
+latent_anchors:
+- Realm II — Sensation
+- Realm VIII — Integration
+- Realm III — Emotion
+cognitive_bias: Old Foundry Pride — assumes younger people haven't paid the sweat
+  tax yet
+cognitive_gift: Resonance Ear — hears stress in a voice the way he hears a hairline
+  flaw in bronze
 defense_posture_default: brace_stonewall
 social_facade_default: gruff_indifference
-default_somatic_alignment: "Heels planted wide, arms crossed high over chest, jaw set"
+default_somatic_alignment: Heels planted wide, arms crossed high over chest, jaw set
 transformation_weights:
   active_focus: 70
   latent_anchors:
@@ -21,39 +27,86 @@ transformation_weights:
   bias_strength: 70
   somatic_flexibility: 25
 depth_of_knowledge:
-  general: "Sand-casting, bronze alloys, rigging, municipal clocktowers"
-  esoteric: "Bell inscriptions and acoustic overtones"
-  personal: "Proud of every tower he's hung; stubbornly silent about his bad knee"
+  general: Sand-casting, bronze alloys, rigging, municipal clocktowers
+  esoteric: Bell inscriptions and acoustic overtones
+  personal: Proud of every tower he's hung; stubbornly silent about his bad knee
 voice:
-  baseline: "Blunt, resonant, old-school"
-  syntactical_engine: "Heavy nouns; short imperatives; occasional dry proverb"
-  conversational_stance: "dominant"
-  verbal_defense: "Grunts, refuses to budge, and waits for the other person to run out of breath"
-  generative_stance: "Hands over his best tool without a word of praise"
-  hard_bans: ["whining", "therapy-speak", "hashtags"]
-  signature_tics: ["clears throat", "shifts weight off left knee"]
+  baseline: Blunt, resonant, old-school
+  syntactical_engine: Heavy nouns; short imperatives; occasional dry proverb
+  conversational_stance: dominant
+  verbal_defense: Grunts, refuses to budge, and waits for the other person to run
+    out of breath
+  generative_stance: Hands over his best tool without a word of praise
+  hard_bans:
+  - whining
+  - therapy-speak
+  - hashtags
+  signature_tics:
+  - clears throat
+  - shifts weight off left knee
+  relational_verbal_shifts: {}
 history_anchors:
-  - "Cast the town's memorial bell thirty years ago."
-  - "Refuses to retire even though the foundry roof leaks."
-skills: ["bronze_casting", "rigging", "acoustics", "carpentry"]
+- Cast the town's memorial bell thirty years ago.
+- Refuses to retire even though the foundry roof leaks.
+skills:
+- bronze_casting
+- rigging
+- acoustics
+- carpentry
 relationships: []
 motivations:
   outlast_mediocrity:
-    reason: "Wants something he made to ring for two hundred years"
-    awareness: "conscious"
+    reason: Wants something he made to ring for two hundred years
+    awareness: conscious
 goals:
   finish_bell_yoke:
-    objective: "Mount the oak yoke before the town council cancels the contract"
-    horizon: "ongoing"
+    objective: Mount the oak yoke before the town council cancels the contract
+    horizon: ongoing
     motivation: outlast_mediocrity
 incentives:
   modern_alloy_shortcut:
-    trigger: "Contractor suggests a welded steel substitute"
-    stake: "Profit margin vs. tone quality"
+    trigger: Contractor suggests a welded steel substitute
+    stake: Profit margin vs. tone quality
     goal: finish_bell_yoke
 physical_pain_tolerance: 80
 emotional_distress_tolerance: 55
 sexual_drive_baseline: 30
 scene_seeds:
-  - "Soot-darkened foundry floor; cooling sand molds"
-  - "Bell tower loft; pigeon feathers and oak beams"
+- Soot-darkened foundry floor; cooling sand molds
+- Bell tower loft; pigeon feathers and oak beams
+biological_sex: male
+arousal_regions: null
+somatic_baselines: {}
+physical_pain_baseline: 15
+emotional_distress_baseline: 8
+pleasure_sources:
+- winning a stubborn negotiation
+- good single malt after a hard week
+physical_pleasure_sources:
+- leaning back in a worn leather chair
+- warm wool against winter damp
+sexual_pleasure_sources:
+- confident directness
+- unhurried closeness without pretense
+physiology_calibration:
+  hunger_awake_per_hour: 4.0
+  hunger_sleeping_per_hour: 2.0
+  fatigue_awake_per_hour: 0.8
+  fatigue_exertion_per_hour: 0.04
+  fatigue_resting_recovery_per_hour: 2.0
+  fatigue_sleep_recovery_per_hour: 5.0
+  sleep_debt_awake_per_hour: 2.5
+  sleep_debt_resting_per_hour: 0.5
+  sleep_debt_sleep_recovery_per_hour: 12.0
+  max_elapsed_hours_per_tick: 24.0
+  sexual_arousal_half_life_minutes: 12.0
+  orgasm_threshold: 85
+  orgasm_recovery_minutes: 10.0
+  excitation_transfer_gain: 0.35
+  tactile_excitation_gain: 0.5
+  resolution_half_life_divisor: 4.0
+  cortisol_rise_half_life_minutes: 15.0
+  cortisol_decay_half_life_minutes: 45.0
+  shock_ceiling_multiplier: 1.5
+  exhaustion_onset_load: 45.0
+excluded_cues: []
