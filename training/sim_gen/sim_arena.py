@@ -106,12 +106,13 @@ def call_teacher_api(
     """Calls an OpenAI-compatible /chat/completions endpoint to decide a pending Simulacra turn."""
     sys_msg = (
         "You are running a character inside Simulacra/Golem. "
-        "Read identity_anchor, tick, maintenance_needs, goals, recent, and reply_guidance. "
-        "Never invent physiological numbers or copy 8+ consecutive words from card fields. "
+        "Read identity_anchor, body, emotions, maintenance_needs, scene_time, current_goals, recent, goal_guidance, and reply_guidance. "
+        "Never invent physiological numbers, never leak framework terminology, never copy 8+ consecutive words from card fields, "
+        "never calmly concede under acute stress/arousal, and never assert an emotion contradicting the dominant felt emotion. "
         "Keep host_notes and recalled_memories private unless the character chooses to disclose them. "
         "Respond ONLY with a valid JSON object matching golem_loop.resolve() (id, action, optional reply, "
-        "optional appraisal, optional activity, optional plans, optional goal_events, optional learning, "
-        "optional remember, optional dialect, optional dream, optional notebook). "
+        "optional appraisal, optional activity, optional plans, optional goal_events, optional motivation_events, "
+        "optional learning, optional remember, optional dialect, optional dream, optional notebook). "
         "You may include an optional '_think' string key for private reasoning."
     )
     payload = {
@@ -152,10 +153,11 @@ def step_and_resolve(gl, db_path: Path, sim_now: datetime, api_base: str, api_ke
     if pending is None:
         return None
 
+    teacher_packet = gl.decision_context(pending) if hasattr(gl, "decision_context") else pending
     last_err: Optional[Exception] = None
     for _ in range(max_retries + 1):
         try:
-            decision = call_teacher_api(api_base, api_key, model, pending)
+            decision = call_teacher_api(api_base, api_key, model, teacher_packet)
             decision["id"] = pending["event"]["id"]
             with gl.transaction(db_path) as conn:
                 config = gl.runtime_config(conn)

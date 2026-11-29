@@ -35,7 +35,7 @@ When assigned a task, stay scoped to your workstream's files and respect the int
 
 1. **`golem_loop.resolve()` contract:**
    - Every decision JSON must include `"id"` matching `request["event"]["id"]`.
-   - Allowed keys: `id`, `character_id`, `action`, `outcome`, `reply`, `appraisal`, `experience`, `activity`, `goal_events`, `plans`, `learning`, `remember`, `dialect`, `dream`, `notebook`.
+   - Allowed keys: `id`, `character_id`, `action`, `outcome`, `reply`, `appraisal`, `experience`, `activity`, `goal_events`, `motivation_events`, `plans`, `learning`, `remember`, `dialect`, `dream`, `notebook`.
    - `appraisal` values must be in `0..100` for keys `interest`, `attraction`, `disgust`, `unease`, `uncertainty`.
    - `activity.op` must be one of `start`, `complete`, `extend`, `interrupt`, `resume`.
 2. **Optional `[THINK]...[/THINK]`:** Only allowed at the very start of an assistant turn before raw JSON. Never emit `<think>`, `[INST]`, `[/INST]`, `[SYSTEM_PROMPT]`, `<s>`, or `</s>` inside content.

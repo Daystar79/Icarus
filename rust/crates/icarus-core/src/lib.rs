@@ -191,7 +191,9 @@ mod tests {
         assert!(outcome.issues.iter().any(|i| i.contains("food_intake")));
 
         let raw_ok = "{\"id\":\"evt_06\",\"activity\":{\"op\":\"complete\",\"kind\":\"meal\"},\
-                      \"experience\":{\"stimulus\":{\"food_intake\":30}}}";
+                      \"experience\":{\"stimulus\":{\"food_intake\":30}},\
+                      \"goal_events\":{\"finish_shift\":{\"choice\":\"pursued\",\"evidence\":\"stayed on post\"}},\
+                      \"motivation_events\":{\"duty\":{\"strength\":80,\"evidence\":\"kept watch\"}}}";
         let ok = parse_decision(raw_ok, &ParseDecisionOptions::new("evt_06"));
         assert!(ok.is_valid(), "issues: {:?}", ok.issues);
     }

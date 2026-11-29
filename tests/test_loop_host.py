@@ -89,13 +89,32 @@ class TestLoopHost(unittest.TestCase):
             client.calls[1][1]["frequency_penalty"], client.calls[0][1]["frequency_penalty"]
         )
 
-    def test_cli_wake_propagates_full_request_compact_flag(self):
+    def test_make_decide_callback_retries_on_reactive_anti_concession(self):
+        client = _FakeSLMClient(
+            [
+                '{"id":"evt_stress","reply":"Fair enough, you\'re right."}',
+                '{"id":"evt_stress","reply":"Back off. I\'m not agreeing to that."}',
+            ]
+        )
+        cfg = IcarusConfig(temperature=0.7, max_retries=2)
+        decide = make_decide_callback(client, cfg)
+        payload = {
+            "event": {"id": "evt_stress", "kind": "incoming", "context": "Admit it."},
+            "body": {"activity": "awake", "stress": 55, "cognitive_regime": "reactive"},
+            "emotions": {"alarm": 72},
+        }
+        decision = decide(payload)
+        self.assertEqual(decision["reply"], "Back off. I'm not agreeing to that.")
+        self.assertEqual(len(client.calls), 2)
+        self.assertIn("reactive_anti_concession", client.calls[1][0][-1]["content"])
+
+    def test_cli_wake_does_not_pass_removed_compact_kwarg(self):
         wake_calls = []
 
         class FakeGolemLoop:
             @staticmethod
-            def wake_character(db, decide, **kwargs):
-                wake_calls.append(kwargs)
+            def wake_character(db, decide, *, event=None, split_cache=False, character_id=None):
+                wake_calls.append({"event": event, "split_cache": split_cache, "character_id": character_id})
                 return {"events": []}
 
         with (
@@ -103,20 +122,20 @@ class TestLoopHost(unittest.TestCase):
             mock.patch("sys.stdout", new_callable=io.StringIO),
         ):
             rc1 = main(["wake", "--db", "/tmp/char.sqlite3"])
-            rc2 = main(["--full-request", "wake", "--db", "/tmp/char.sqlite3"])
+            rc2 = main(["--split-cache", "wake", "--db", "/tmp/char.sqlite3"])
 
         self.assertEqual(rc1, 0)
         self.assertEqual(rc2, 0)
-        self.assertTrue(wake_calls[0]["compact"])
-        self.assertFalse(wake_calls[1]["compact"])
+        self.assertFalse(wake_calls[0]["split_cache"])
+        self.assertTrue(wake_calls[1]["split_cache"])
 
-    def test_run_daemon_respects_compact_and_survives_wake_error(self):
+    def test_run_daemon_survives_wake_error_and_matches_wake_signature(self):
         calls = []
 
         class FakeGolemLoop:
             @staticmethod
-            def wake_character(db, decide, **kwargs):
-                calls.append(kwargs)
+            def wake_character(db, decide, *, split_cache=False, character_id=None):
+                calls.append({"split_cache": split_cache, "character_id": character_id})
                 if len(calls) == 1:
                     raise RuntimeError("transient db busy")
                 return {"events": [{"id": "evt_d1"}]}
@@ -137,7 +156,6 @@ class TestLoopHost(unittest.TestCase):
 
         self.assertEqual(rc, 0)
         self.assertEqual(len(calls), 2)
-        self.assertFalse(calls[0]["compact"])
         self.assertTrue(calls[0]["split_cache"])
         self.assertEqual(calls[0]["character_id"], "talia")
         self.assertEqual(json.loads(out.getvalue().strip()), {"events": [{"id": "evt_d1"}]})

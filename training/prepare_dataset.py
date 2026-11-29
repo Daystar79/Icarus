@@ -26,13 +26,77 @@ BANNED_PROSE_JARGON = [
     r"\bbypassed_reactive\b",
     r"\bmask_strain\b",
     r"\bmask strain\b",
+    r"\bmask_fracture\b",
     r"\binner split\b",
     r"\bsubconscious_visceral_truth\b",
     r"\bconscious_rationalization\b",
     r"\bpolyvagal_mode\b",
     r"\bDEFENSIVE_ACTIVE\b",
     r"\bGENERATIVE_ACTIVE\b",
+    r"\bventral_grounded\b",
+    r"\bsympathetic_mobilized\b",
+    r"\bdorsal_freeze\b",
+    r"\bdissociated_tunnel\b",
+    r"\barbitrated\b",
+    r"\bautonomic_surge\b",
+    r"\binternal_friction\b",
+    r"\bsalience\b",
+    r"\bsomatic_map\b",
+    r"\bpriority_arbitration\b",
+    r"\bsensory_tunneling\b",
+    r"\bdefense_posture\b",
+    r"\brelational_momentum\b",
+    r"\bpsychosomatic\b",
 ]
+
+SYSTEM_TERMS = (
+    "polyvagal",
+    "ventral_grounded",
+    "sympathetic_mobilized",
+    "dorsal_freeze",
+    "dissociated_tunnel",
+    "defensive_active",
+    "generative_active",
+    "bypassed_reactive",
+    "arbitrated",
+    "mask_fracture",
+    "mask_strain",
+    "cognitive_regime",
+    "autonomic_surge",
+    "internal_friction",
+    "salience",
+    "somatic_map",
+    "priority_arbitration",
+    "subconscious_visceral_truth",
+    "conscious_rationalization",
+    "sensory_tunneling",
+    "defense_posture",
+    "relational_momentum",
+    "psychosomatic",
+)
+
+CONCESSION_PATTERNS = (
+    r"\byou(?:'re| are) right\b",
+    r"\bi was wrong\b",
+    r"\bfair enough\b",
+    r"\bi concede\b",
+    r"\byou convinced me\b",
+    r"\bi see your point\b",
+    r"\bthat makes sense\b",
+    r"\bi'?ll do what you (?:say|want)\b",
+    r"\bi'?ll go along with (?:it|you|that)\b",
+    r"\bi'?ll change my mind\b",
+)
+
+EMOTION_ASSERTIONS = {
+    "joy": (
+        r"\bi(?:'m| am) (?:overjoyed|ecstatic|delighted|thrilled|over the moon)\b",
+        r"\bwhat a (?:joy|great day|wonderful surprise)\b",
+    ),
+    "sadness": (r"\bi(?:'m| am) (?:devastated|heartbroken|crushed|gutted)\b",),
+}
+OPPOSING_EMOTIONS = {("joy", "sadness"), ("joy", "alarm"), ("joy", "fear")}
+REACTIVE_STRESS = 40
 
 FORBIDDEN_CONTROL_TOKENS = [
     "[INST]",
@@ -44,6 +108,25 @@ FORBIDDEN_CONTROL_TOKENS = [
     "<think>",
     "</think>",
 ]
+
+ALLOWED_DECISION_KEYS = {
+    "id",
+    "character_id",
+    "action",
+    "outcome",
+    "reply",
+    "appraisal",
+    "experience",
+    "activity",
+    "goal_events",
+    "motivation_events",
+    "plans",
+    "learning",
+    "remember",
+    "dialect",
+    "dream",
+    "notebook",
+}
 
 VALID_ACTIVITY_OPS = {"start", "complete", "extend", "interrupt", "resume"}
 VALID_APPRAISAL_KEYS = {"interest", "attraction", "disgust", "unease", "uncertainty"}
@@ -108,6 +191,60 @@ def check_copied_anchor_words(identity_anchor: Dict[str, Any], reply: str) -> Op
     return None
 
 
+def check_character_consistency(req: Dict[str, Any], reply: str) -> Optional[str]:
+    """Mirrors golem_loop.character_consistency_violation() across decision_context & raw requests."""
+    lowered = reply.casefold()
+    for term in SYSTEM_TERMS:
+        if term in lowered:
+            return "off_page_matrix"
+
+    source = req.get("dynamic_turn") if isinstance(req.get("dynamic_turn"), dict) else req
+    body: Dict[str, Any] = {}
+    emotions: Dict[str, Any] = {}
+    tick = source.get("tick")
+    if isinstance(tick, dict) and isinstance(tick.get("psychosomatic_snapshot"), dict):
+        snap = tick["psychosomatic_snapshot"]
+        if isinstance(snap.get("autonomic_state"), dict):
+            body = snap["autonomic_state"]
+        affect = snap.get("affective_state")
+        if isinstance(affect, dict):
+            if isinstance(affect.get("emotions"), dict) and affect["emotions"]:
+                emotions = affect["emotions"]
+            elif isinstance(affect.get("primary_emotion"), str):
+                emotions = {affect["primary_emotion"]: affect.get("emotional_intensity", 0)}
+    else:
+        if isinstance(source.get("body"), dict):
+            body = source["body"]
+        if isinstance(source.get("emotions"), dict):
+            emotions = source["emotions"]
+
+    stress = body.get("stress", 0) or 0
+    arousal = body.get("arousal", 0) or 0
+    reactive = (
+        body.get("cognitive_regime") == "reactive"
+        or bool(body.get("autonomic_surge"))
+        or (isinstance(stress, (int, float)) and stress >= REACTIVE_STRESS)
+        or (isinstance(arousal, (int, float)) and arousal >= REACTIVE_STRESS)
+    )
+    if reactive:
+        for pattern in CONCESSION_PATTERNS:
+            if re.search(pattern, lowered):
+                return "reactive_anti_concession"
+
+    numeric_emotions = {
+        k: v for k, v in emotions.items() if isinstance(k, str) and isinstance(v, (int, float))
+    }
+    if numeric_emotions:
+        dominant, intensity = max(numeric_emotions.items(), key=lambda item: item[1])
+        if intensity >= 70 and dominant in EMOTION_ASSERTIONS:
+            for other, patterns in EMOTION_ASSERTIONS.items():
+                if (dominant, other) in OPPOSING_EMOTIONS or (other, dominant) in OPPOSING_EMOTIONS:
+                    for pattern in patterns:
+                        if re.search(pattern, lowered):
+                            return "emotion_contradiction"
+    return None
+
+
 def try_parse_request(user_content: str) -> Optional[Dict[str, Any]]:
     """Attempts to parse a sim_decide user message as a pending_request JSON object."""
     text = user_content.strip()
@@ -139,6 +276,10 @@ def validate_sim_decide(messages: List[Dict[str, Any]]) -> List[str]:
     if not isinstance(event_id, str) or not event_id.strip():
         issues.append("Decision missing string 'id'")
 
+    unknown = sorted(set(decision.keys()) - ALLOWED_DECISION_KEYS)
+    if unknown:
+        issues.append(f"Unexpected decision keys: {', '.join(unknown)}")
+
     for key in ("action", "outcome"):
         if key in decision and not isinstance(decision[key], str):
             issues.append(f"Decision '{key}' must be a string")
@@ -156,10 +297,20 @@ def validate_sim_decide(messages: List[Dict[str, Any]]) -> List[str]:
             issues.append("Decision 'reply' must be a non-empty string when present")
         else:
             issues.extend(check_text_cleanliness(reply, "reply"))
-            if req and isinstance(req.get("identity_anchor"), dict):
-                copied = check_copied_anchor_words(req["identity_anchor"], reply)
-                if copied:
-                    issues.append(f"Reply copies 8+ words from {copied}")
+            if req:
+                violation = check_character_consistency(req, reply)
+                if violation:
+                    issues.append(f"Reply violates character consistency ({violation})")
+                if isinstance(req.get("identity_anchor"), dict):
+                    copied = check_copied_anchor_words(req["identity_anchor"], reply)
+                    if copied:
+                        issues.append(f"Reply copies 8+ words from {copied}")
+
+    if "goal_events" in decision and not isinstance(decision["goal_events"], dict):
+        issues.append("Decision 'goal_events' must be an object keyed by goal ID")
+
+    if "motivation_events" in decision and not isinstance(decision["motivation_events"], dict):
+        issues.append("Decision 'motivation_events' must be an object keyed by motivation ID")
 
     if "appraisal" in decision:
         appraisal = decision["appraisal"]

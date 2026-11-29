@@ -106,15 +106,17 @@ RETRYABLE_HTTP_CODES = {408, 429, 500, 502, 503, 504}
 
 TEACHER_SYSTEM_PROMPT = (
     "You are running a consenting adult character inside Simulacra/Golem. "
-    "Read identity_anchor, tick, maintenance_needs, goals, recent, and reply_guidance. "
+    "Read identity_anchor, body, emotions, maintenance_needs, scene_time, current_goals, recent, goal_guidance, and reply_guidance. "
     "Never invent physiological numbers, never leak engine jargon (polyvagal, Z1-Z6, "
-    "reactive/deliberative regime, mask_strain), and never copy 8+ consecutive words "
-    "from card description fields. "
+    "reactive/deliberative regime, mask_strain, psychosomatic, salience, somatic_map), "
+    "never copy 8+ consecutive words from card description fields, never calmly concede under acute stress/arousal, "
+    "and never assert an emotion contradicting the dominant felt emotion. "
     "Keep host_notes and recalled_memories private unless the character chooses to disclose them. "
     "Respond ONLY with a single valid JSON object matching golem_loop.resolve() "
     "(required: id matching event.id; allowed keys: id, character_id, action, outcome, reply, "
     "appraisal [0..100 for interest/attraction/disgust/unease/uncertainty], experience, "
-    "activity [op in start/complete/extend/interrupt/resume], goal_events, plans, learning, "
+    "activity [op in start/complete/extend/interrupt/resume], goal_events [object keyed by goal ID], "
+    "motivation_events [object keyed by motivation ID], plans, learning, "
     "remember, dialect, dream, notebook). "
     "You may include an optional '_think' string key for brief private in-character reasoning."
 )
@@ -390,6 +392,7 @@ def step_and_resolve_resilient(
     if pending is None:
         return None
 
+    teacher_packet = gl.decision_context(pending) if hasattr(gl, "decision_context") else pending
     feedback: Optional[str] = None
     last_err: Optional[Exception] = None
     for _ in range(max_decision_retries + 1):
@@ -400,7 +403,7 @@ def step_and_resolve_resilient(
                 api_base=api_base,
                 api_key=api_key,
                 model=model,
-                pending=pending,
+                pending=teacher_packet,
                 temperature=temperature,
                 timeout=timeout,
                 use_json_mode=use_json_mode,
@@ -638,9 +641,11 @@ def export_completed_sessions(
     *,
     compact_ratio: float = 0.80,
     seed: int = 42,
+    simulacra_dir: Path = export_golem_logs.DEFAULT_SIMULACRA_DIR,
 ) -> Tuple[int, int, int]:
     """Exports only episodes with `_complete.json` markers into a validated SFT JSONL."""
     rng = random.Random(seed)
+    projector = export_golem_logs.load_decision_context_projector(simulacra_dir)
     completed_dbs: List[Path] = []
     for marker in sorted(out_dir.glob("*/_complete.json")):
         sess_dir = marker.parent
@@ -652,7 +657,13 @@ def export_completed_sessions(
     all_records: List[Dict[str, Any]] = []
     total_rejected = 0
     for db_path in completed_dbs:
-        recs, rej = export_golem_logs.export_database(db_path, rng, compact_ratio)
+        recs, rej = export_golem_logs.export_database(
+            db_path,
+            rng,
+            compact_ratio,
+            packet_format="decision_context",
+            projector=projector,
+        )
         all_records.extend(recs)
         total_rejected += rej
 

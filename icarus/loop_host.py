@@ -98,6 +98,7 @@ def make_decide_callback(
                 character_id=character_id,
                 identity_anchor=identity_anchor,
                 recent_replies=recent_replies,
+                request_payload=payload,
                 require_reply=require_reply,
             )
             if decision is not None:
@@ -116,6 +117,7 @@ def make_decide_callback(
                     character_id=character_id,
                     identity_anchor=identity_anchor,
                     recent_replies=None,
+                    request_payload=payload,
                     require_reply=require_reply,
                 )
                 if fallback_decision is not None and not fallback_issues:
@@ -214,7 +216,6 @@ def run_daemon(
                 result = gl.wake_character(
                     db,
                     decide,
-                    compact=config.compact_request,
                     split_cache=config.split_cache,
                     character_id=character_id,
                 )
@@ -328,7 +329,6 @@ def main(argv: Optional[list[str]] = None) -> int:
             args.db,
             decide,
             event=event,
-            compact=config.compact_request,
             split_cache=config.split_cache,
             character_id=args.character_id,
         )
@@ -357,7 +357,6 @@ def main(argv: Optional[list[str]] = None) -> int:
                     args.db,
                     decide,
                     event=event,
-                    compact=config.compact_request,
                     split_cache=config.split_cache,
                     character_id=args.character_id,
                 )

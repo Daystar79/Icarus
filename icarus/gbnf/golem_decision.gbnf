@@ -7,7 +7,7 @@ think          ::= "[THINK]" think-char* "[/THINK]"
 think-char     ::= [^[] | "[" [^/] | "[/" [^T] | "[/T" [^H] | "[/TH" [^I] | "[/THI" [^N] | "[/THIN" [^K] | "[/THINK" [^\]]
 
 decision-obj   ::= "{" ws "\"id\"" ws ":" ws string ( ws "," ws decision-pair )* ws "}"
-decision-pair  ::= "\"character_id\"" ws ":" ws string | "\"action\"" ws ":" ws string | "\"outcome\"" ws ":" ws string | "\"reply\"" ws ":" ws string | "\"appraisal\"" ws ":" ws appraisal-obj | "\"experience\"" ws ":" ws object | "\"activity\"" ws ":" ws activity-obj | "\"goal_events\"" ws ":" ws array | "\"plans\"" ws ":" ws array | "\"learning\"" ws ":" ws object | "\"remember\"" ws ":" ws ( object | array ) | "\"dialect\"" ws ":" ws value | "\"dream\"" ws ":" ws value | "\"notebook\"" ws ":" ws value
+decision-pair  ::= "\"character_id\"" ws ":" ws string | "\"action\"" ws ":" ws string | "\"outcome\"" ws ":" ws string | "\"reply\"" ws ":" ws string | "\"appraisal\"" ws ":" ws appraisal-obj | "\"experience\"" ws ":" ws object | "\"activity\"" ws ":" ws activity-obj | "\"goal_events\"" ws ":" ws object | "\"motivation_events\"" ws ":" ws object | "\"plans\"" ws ":" ws array | "\"learning\"" ws ":" ws object | "\"remember\"" ws ":" ws ( object | array ) | "\"dialect\"" ws ":" ws value | "\"dream\"" ws ":" ws value | "\"notebook\"" ws ":" ws value
 
 appraisal-obj  ::= "{" ws ( appraisal-pair ( ws "," ws appraisal-pair )* )? ws "}"
 appraisal-pair ::= appraisal-key ws ":" ws number

@@ -17,6 +17,7 @@ pub const ALLOWED_DECISION_KEYS: &[&str] = &[
     "experience",
     "activity",
     "goal_events",
+    "motivation_events",
     "plans",
     "learning",
     "remember",
@@ -65,6 +66,21 @@ const BANNED_PROSE_JARGON: &[(&str, bool)] = &[
     ("polyvagal_mode", true),
     ("defensive_active", true),
     ("generative_active", true),
+    ("ventral_grounded", true),
+    ("sympathetic_mobilized", true),
+    ("dorsal_freeze", true),
+    ("dissociated_tunnel", true),
+    ("arbitrated", true),
+    ("mask_fracture", true),
+    ("autonomic_surge", true),
+    ("internal_friction", true),
+    ("salience", true),
+    ("somatic_map", true),
+    ("priority_arbitration", true),
+    ("sensory_tunneling", true),
+    ("defense_posture", true),
+    ("relational_momentum", true),
+    ("psychosomatic", true),
 ];
 
 /// Result of splitting an optional leading `[THINK]...[/THINK]` block from an SLM turn.
@@ -351,6 +367,18 @@ pub fn parse_decision(raw_text: &str, opts: &ParseDecisionOptions<'_>) -> Decisi
                     );
                 }
             }
+        }
+    }
+
+    if let Some(goal_events_val) = obj.get("goal_events") {
+        if !goal_events_val.is_object() {
+            issues.push("goal_events must be an object keyed by goal ID".to_string());
+        }
+    }
+
+    if let Some(motivation_events_val) = obj.get("motivation_events") {
+        if !motivation_events_val.is_object() {
+            issues.push("motivation_events must be an object keyed by motivation ID".to_string());
         }
     }
 

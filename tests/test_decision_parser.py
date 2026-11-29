@@ -224,6 +224,50 @@ class TestDecisionParsing(unittest.TestCase):
         self.assertEqual(issues2, [])
         self.assertIsNotNone(decision2)
 
+    def test_accepts_motivation_events_and_validates_goal_event_objects(self):
+        good = (
+            '{"id":"evt_15","goal_events":{"keep_watch":{"choice":"pursued","evidence":"stayed awake"}},'
+            '"motivation_events":{"duty":{"strength":80,"evidence":"held the line"}}}'
+        )
+        decision, _, issues = parse_decision(good, expected_event_id="evt_15")
+        self.assertEqual(issues, [])
+        self.assertIsNotNone(decision)
+
+        bad = '{"id":"evt_15","goal_events":["wrong"],"motivation_events":["also_wrong"]}'
+        decision_bad, _, issues_bad = parse_decision(bad, expected_event_id="evt_15")
+        self.assertIsNone(decision_bad)
+        self.assertTrue(any("goal_events must be an object" in i for i in issues_bad))
+        self.assertTrue(any("motivation_events must be an object" in i for i in issues_bad))
+
+    def test_character_consistency_guard_mirrors_golem_loop(self):
+        reactive_payload = {
+            "static_prefix": {"identity_anchor": {"name": "Talia"}},
+            "dynamic_turn": {
+                "event": {"id": "evt_16", "kind": "incoming"},
+                "body": {"activity": "awake", "stress": 45},
+                "emotions": {"sadness": 80},
+            },
+        }
+        concede = '{"id":"evt_16","reply":"Fair enough, I see your point."}'
+        d1, _, i1 = parse_decision(concede, expected_event_id="evt_16", request_payload=reactive_payload)
+        self.assertIsNone(d1)
+        self.assertTrue(any("reactive_anti_concession" in i for i in i1))
+
+        contradict = '{"id":"evt_16","reply":"I am overjoyed! What a great day."}'
+        d2, _, i2 = parse_decision(contradict, expected_event_id="evt_16", request_payload=reactive_payload)
+        self.assertIsNone(d2)
+        self.assertTrue(any("emotion_contradiction" in i for i in i2))
+
+        jargon = '{"id":"evt_16","reply":"My psychosomatic salience is off."}'
+        d3, _, i3 = parse_decision(jargon, expected_event_id="evt_16", request_payload=reactive_payload)
+        self.assertIsNone(d3)
+        self.assertTrue(any("Jargon leak" in i for i in i3))
+
+        ok = '{"id":"evt_16","reply":"Leave it alone. I am not talking about this."}'
+        d4, _, i4 = parse_decision(ok, expected_event_id="evt_16", request_payload=reactive_payload)
+        self.assertEqual(i4, [])
+        self.assertIsNotNone(d4)
+
 
 if __name__ == "__main__":
     unittest.main()

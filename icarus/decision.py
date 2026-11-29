@@ -9,7 +9,7 @@ from typing import Any, Dict, List, Optional, Tuple
 
 SYSTEM_PROMPT_COMPACT = (
     "You are the Simulacra cognitive decision engine inside the Golem loop. "
-    "Read identity_anchor, tick, maintenance_needs, and recent context. "
+    "Read identity_anchor, body, emotions, maintenance_needs, scene_time, and recent context. "
     "Never invent physiological numbers. Output a single valid golem_loop.resolve() JSON object "
     "matching event.id (with optional leading [THINK]...[/THINK] reasoning)."
 )
@@ -17,9 +17,9 @@ SYSTEM_PROMPT_COMPACT = (
 SYSTEM_PROMPT_FULL = (
     "You are the Simulacra cognitive decision engine inside the Golem loop. "
     "Start from identity_anchor (voice, hard_bans, conversational_stance, cognitive_bias, cognitive_gift). "
-    "Use tick.psychosomatic_snapshot and maintenance_needs as ground truth—never invent bodily numbers. "
+    "Use body, emotions, tick.psychosomatic_snapshot, and maintenance_needs as ground truth—never invent bodily numbers. "
     "Keep host_notes and recalled_memories private unless this character has reason to disclose them. "
-    "Obey behavior_guidance and reply_guidance. Output a single valid golem_loop.resolve() JSON object "
+    "Obey behavior_guidance, goal_guidance, and reply_guidance. Output a single valid golem_loop.resolve() JSON object "
     "matching event.id (with optional leading [THINK]...[/THINK] reasoning)."
 )
 
@@ -40,6 +40,7 @@ ALLOWED_DECISION_KEYS = {
     "experience",
     "activity",
     "goal_events",
+    "motivation_events",
     "plans",
     "learning",
     "remember",
@@ -63,6 +64,33 @@ FORBIDDEN_CONTROL_TOKENS = (
     "</think>",
 )
 
+# Mirrors Simulacra scripts/golem_loop_modules/lifecycle.py SYSTEM_TERMS + Icarus jargon checks.
+SYSTEM_TERMS = (
+    "polyvagal",
+    "ventral_grounded",
+    "sympathetic_mobilized",
+    "dorsal_freeze",
+    "dissociated_tunnel",
+    "defensive_active",
+    "generative_active",
+    "bypassed_reactive",
+    "arbitrated",
+    "mask_fracture",
+    "mask_strain",
+    "cognitive_regime",
+    "autonomic_surge",
+    "internal_friction",
+    "salience",
+    "somatic_map",
+    "priority_arbitration",
+    "subconscious_visceral_truth",
+    "conscious_rationalization",
+    "sensory_tunneling",
+    "defense_posture",
+    "relational_momentum",
+    "psychosomatic",
+)
+
 BANNED_PROSE_JARGON = (
     r"\bpolyvagal\b",
     r"\bZ[1-6]\b",
@@ -75,14 +103,56 @@ BANNED_PROSE_JARGON = (
     r"\bbypassed_reactive\b",
     r"\bmask_strain\b",
     r"\bmask strain\b",
+    r"\bmask_fracture\b",
     r"\binner split\b",
     r"\bsubconscious_visceral_truth\b",
     r"\bconscious_rationalization\b",
     r"\bpolyvagal_mode\b",
     r"\bDEFENSIVE_ACTIVE\b",
     r"\bGENERATIVE_ACTIVE\b",
+    r"\bventral_grounded\b",
+    r"\bsympathetic_mobilized\b",
+    r"\bdorsal_freeze\b",
+    r"\bdissociated_tunnel\b",
+    r"\barbitrated\b",
+    r"\bautonomic_surge\b",
+    r"\binternal_friction\b",
+    r"\bsalience\b",
+    r"\bsomatic_map\b",
+    r"\bpriority_arbitration\b",
+    r"\bsensory_tunneling\b",
+    r"\bdefense_posture\b",
+    r"\brelational_momentum\b",
+    r"\bpsychosomatic\b",
 )
 _BANNED_PROSE_JARGON_RE = [re.compile(pat, re.IGNORECASE) for pat in BANNED_PROSE_JARGON]
+
+# Mirrors Simulacra scripts/golem_loop_modules/lifecycle.py character_consistency_violation().
+CONCESSION_PATTERNS = (
+    r"\byou(?:'re| are) right\b",
+    r"\bi was wrong\b",
+    r"\bfair enough\b",
+    r"\bi concede\b",
+    r"\byou convinced me\b",
+    r"\bi see your point\b",
+    r"\bthat makes sense\b",
+    r"\bi'?ll do what you (?:say|want)\b",
+    r"\bi'?ll go along with (?:it|you|that)\b",
+    r"\bi'?ll change my mind\b",
+)
+_CONCESSION_RE = [re.compile(pat, re.IGNORECASE) for pat in CONCESSION_PATTERNS]
+
+EMOTION_ASSERTIONS = {
+    "joy": (
+        re.compile(r"\bi(?:'m| am) (?:overjoyed|ecstatic|delighted|thrilled|over the moon)\b", re.IGNORECASE),
+        re.compile(r"\bwhat a (?:joy|great day|wonderful surprise)\b", re.IGNORECASE),
+    ),
+    "sadness": (
+        re.compile(r"\bi(?:'m| am) (?:devastated|heartbroken|crushed|gutted)\b", re.IGNORECASE),
+    ),
+}
+OPPOSING_EMOTIONS = {("joy", "sadness"), ("joy", "alarm"), ("joy", "fear")}
+REACTIVE_STRESS = 40
 
 FENCE_RE = re.compile(r"```(?:json)?\s*(\{.*?\})\s*```", re.DOTALL)
 
@@ -245,6 +315,70 @@ def check_copied_anchor_words(identity_anchor: Dict[str, Any], reply: str) -> Op
     return None
 
 
+def extract_body_and_affect(payload: Dict[str, Any]) -> Tuple[Dict[str, Any], Dict[str, Any]]:
+    """Extracts (autonomic_body, emotions_map) from decision_context, split_cache, or full request."""
+    source = payload.get("dynamic_turn") if isinstance(payload.get("dynamic_turn"), dict) else payload
+    body: Dict[str, Any] = {}
+    emotions: Dict[str, Any] = {}
+
+    tick = source.get("tick")
+    if isinstance(tick, dict) and isinstance(tick.get("psychosomatic_snapshot"), dict):
+        snap = tick["psychosomatic_snapshot"]
+        if isinstance(snap.get("autonomic_state"), dict):
+            body = snap["autonomic_state"]
+        affect = snap.get("affective_state")
+        if isinstance(affect, dict):
+            if isinstance(affect.get("emotions"), dict) and affect["emotions"]:
+                emotions = affect["emotions"]
+            elif isinstance(affect.get("primary_emotion"), str):
+                emotions = {affect["primary_emotion"]: affect.get("emotional_intensity", 0)}
+        return body, emotions
+
+    if isinstance(source.get("body"), dict):
+        body = source["body"]
+    if isinstance(source.get("emotions"), dict):
+        emotions = source["emotions"]
+    return body, emotions
+
+
+def check_character_consistency(payload: Dict[str, Any], reply: str) -> Optional[str]:
+    """Mirrors golem_loop.character_consistency_violation() across all request payload shapes.
+
+    Returns one of 'off_page_matrix', 'reactive_anti_concession', 'emotion_contradiction', or None.
+    """
+    lowered = reply.casefold()
+    for term in SYSTEM_TERMS:
+        if term in lowered:
+            return "off_page_matrix"
+
+    body, emotions = extract_body_and_affect(payload)
+    stress = body.get("stress", 0) or 0
+    arousal = body.get("arousal", 0) or 0
+    reactive = (
+        body.get("cognitive_regime") == "reactive"
+        or bool(body.get("autonomic_surge"))
+        or (isinstance(stress, (int, float)) and stress >= REACTIVE_STRESS)
+        or (isinstance(arousal, (int, float)) and arousal >= REACTIVE_STRESS)
+    )
+    if reactive:
+        for pattern in _CONCESSION_RE:
+            if pattern.search(lowered):
+                return "reactive_anti_concession"
+
+    numeric_emotions = {
+        k: v for k, v in emotions.items() if isinstance(k, str) and isinstance(v, (int, float))
+    }
+    if numeric_emotions:
+        dominant, intensity = max(numeric_emotions.items(), key=lambda item: item[1])
+        if intensity >= 70 and dominant in EMOTION_ASSERTIONS:
+            for other, patterns in EMOTION_ASSERTIONS.items():
+                if (dominant, other) in OPPOSING_EMOTIONS or (other, dominant) in OPPOSING_EMOTIONS:
+                    for pattern in patterns:
+                        if pattern.search(lowered):
+                            return "emotion_contradiction"
+    return None
+
+
 def check_repeated_reply_phrase(
     recent_replies: List[str],
     reply: str,
@@ -307,6 +441,7 @@ def parse_decision(
     character_id: Optional[str] = None,
     identity_anchor: Optional[Dict[str, Any]] = None,
     recent_replies: Optional[List[str]] = None,
+    request_payload: Optional[Dict[str, Any]] = None,
     require_reply: bool = False,
     check_jargon: bool = True,
 ) -> Tuple[Optional[Dict[str, Any]], Optional[str], List[str]]:
@@ -374,6 +509,14 @@ def parse_decision(
             if "appraisal" in obj and "appraisal" in experience:
                 issues.append("Supply appraisal once, not in both top-level and experience")
 
+    goal_events = obj.get("goal_events")
+    if goal_events is not None and not isinstance(goal_events, dict):
+        issues.append("goal_events must be an object keyed by goal ID")
+
+    motivation_events = obj.get("motivation_events")
+    if motivation_events is not None and not isinstance(motivation_events, dict):
+        issues.append("motivation_events must be an object keyed by motivation ID")
+
     plans = obj.get("plans")
     if plans is not None:
         if not isinstance(plans, list) or any(not isinstance(plan, dict) for plan in plans):
@@ -433,6 +576,20 @@ def parse_decision(
     if isinstance(reply, str):
         if check_jargon:
             issues.extend(check_reply_jargon(reply))
+        if request_payload is not None:
+            violation = check_character_consistency(request_payload, reply)
+            if violation == "reactive_anti_concession":
+                issues.append(
+                    "reply concedes under acute pressure (reactive_anti_concession); "
+                    "render the character's raw reflex, refusal, or silence instead"
+                )
+            elif violation == "emotion_contradiction":
+                issues.append(
+                    "reply asserts a feeling contradicting the dominant emotion "
+                    "(emotion_contradiction); render what the body actually feels"
+                )
+            elif violation == "off_page_matrix" and not check_jargon:
+                issues.append("reply leaks framework terminology (off_page_matrix)")
         if identity_anchor:
             copied_field = check_copied_anchor_words(identity_anchor, reply)
             if copied_field:
