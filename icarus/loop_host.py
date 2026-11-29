@@ -16,7 +16,9 @@ from .config import IcarusConfig
 from .decision import (
     build_messages,
     extract_event_id,
+    extract_event_kind,
     extract_identity_anchor,
+    extract_recent_replies,
     parse_decision,
 )
 from .slm_client import OpenAICompatibleSLMClient
@@ -53,18 +55,39 @@ def make_decide_callback(
 
     def decide(payload: Dict[str, Any]) -> Dict[str, Any]:
         event_id = extract_event_id(payload)
+        require_reply = extract_event_kind(payload) == "incoming"
         identity_anchor = extract_identity_anchor(payload)
+        recent_replies = extract_recent_replies(payload)
         messages = build_messages(payload, compact=config.compact_request)
         last_issues = []
 
         for attempt in range(config.max_retries + 1):
+            repetition_retry = attempt > 0 and all(
+                "repeats phrase" in issue for issue in last_issues
+            )
+            if attempt == 0:
+                temp = config.temperature
+            elif repetition_retry:
+                temp = min(1.0, config.temperature + 0.15 * attempt)
+            else:
+                temp = max(0.2, config.temperature - 0.3)
+
             call_kwargs: Dict[str, Any] = {
-                "temperature": config.temperature
-                if attempt == 0
-                else max(0.2, config.temperature - 0.3),
+                "temperature": temp,
                 "max_tokens": config.max_tokens,
                 "grammar": grammar_text,
             }
+            freq_pen = config.frequency_penalty + (0.25 * attempt if repetition_retry else 0.0)
+            pres_pen = config.presence_penalty + (0.25 * attempt if repetition_retry else 0.0)
+            if freq_pen:
+                call_kwargs["frequency_penalty"] = min(2.0, freq_pen)
+            if pres_pen:
+                call_kwargs["presence_penalty"] = min(2.0, pres_pen)
+            # Disable DRY on hard schema/ID retries so it never mutates verbatim event.id strings.
+            use_dry = config.dry_multiplier > 0.0 and (attempt == 0 or repetition_retry)
+            if use_dry:
+                call_kwargs["dry_multiplier"] = config.dry_multiplier
+                call_kwargs["dry_allowed_length"] = config.dry_allowed_length
             if config.split_cache:
                 call_kwargs["cache_prompt"] = True
 
@@ -74,11 +97,32 @@ def make_decide_callback(
                 expected_event_id=event_id,
                 character_id=character_id,
                 identity_anchor=identity_anchor,
+                recent_replies=recent_replies,
+                require_reply=require_reply,
             )
             if decision is not None:
                 if think and on_think:
                     on_think(think)
                 return decision
+
+            # If only a soft cross-turn repetition warning remains on the final attempt,
+            # accept the otherwise schema-valid decision rather than failing the turn.
+            if attempt == config.max_retries and issues and all(
+                "repeats phrase" in issue for issue in issues
+            ):
+                fallback_decision, fallback_think, fallback_issues = parse_decision(
+                    raw,
+                    expected_event_id=event_id,
+                    character_id=character_id,
+                    identity_anchor=identity_anchor,
+                    recent_replies=None,
+                    require_reply=require_reply,
+                )
+                if fallback_decision is not None and not fallback_issues:
+                    LOGGER.warning("Accepting reply after repetition retries: %s", "; ".join(issues))
+                    if fallback_think and on_think:
+                        on_think(fallback_think)
+                    return fallback_decision
 
             last_issues = issues
             messages.append({"role": "assistant", "content": raw})
@@ -308,14 +352,18 @@ def main(argv: Optional[list[str]] = None) -> int:
                 "kind": "incoming",
                 "context": line,
             }
-            result = gl.wake_character(
-                args.db,
-                decide,
-                event=event,
-                compact=config.compact_request,
-                split_cache=config.split_cache,
-                character_id=args.character_id,
-            )
+            try:
+                result = gl.wake_character(
+                    args.db,
+                    decide,
+                    event=event,
+                    compact=config.compact_request,
+                    split_cache=config.split_cache,
+                    character_id=args.character_id,
+                )
+            except Exception as exc:
+                print(f"\n[WARN] Turn failed: {exc}\n", file=sys.stderr, flush=True)
+                continue
             for ev in result.get("events", []):
                 reply = ev.get("reply")
                 if reply:

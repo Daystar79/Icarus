@@ -82,6 +82,8 @@ class TestSLMClient(unittest.TestCase):
                 max_tokens=256,
                 grammar="root ::= \"ok\"",
                 cache_prompt=True,
+                frequency_penalty=0.4,
+                presence_penalty=0.3,
             )
 
         self.assertEqual(out, '{"id":"evt_1"}')
@@ -89,6 +91,8 @@ class TestSLMClient(unittest.TestCase):
         self.assertEqual(captured["headers"]["Authorization"], "Bearer tok123")
         self.assertEqual(captured["payload"]["grammar"], 'root ::= "ok"')
         self.assertTrue(captured["payload"]["cache_prompt"])
+        self.assertEqual(captured["payload"]["frequency_penalty"], 0.4)
+        self.assertEqual(captured["payload"]["presence_penalty"], 0.3)
         self.assertEqual(captured["timeout"], 45.0)
 
     def test_retries_transient_http_503_and_succeeds(self):

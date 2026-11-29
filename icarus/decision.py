@@ -50,6 +50,7 @@ ALLOWED_DECISION_KEYS = {
 
 VALID_APPRAISAL_KEYS = {"interest", "attraction", "disgust", "unease", "uncertainty"}
 VALID_ACTIVITY_OPS = {"start", "complete", "extend", "interrupt", "resume"}
+VALID_REMEMBER_KINDS = {"detailed", "footnote", "dream"}
 
 FORBIDDEN_CONTROL_TOKENS = (
     "[INST]",
@@ -111,6 +112,18 @@ def extract_event_id(payload: Dict[str, Any]) -> str:
     raise ValueError("Pending payload does not contain a string event.id")
 
 
+def extract_event_kind(payload: Dict[str, Any]) -> Optional[str]:
+    """Extracts event.kind from either a standard/compact request or a split_cache payload."""
+    if "dynamic_turn" in payload and isinstance(payload["dynamic_turn"], dict):
+        event = payload["dynamic_turn"].get("event", {})
+        if isinstance(event, dict) and isinstance(event.get("kind"), str):
+            return event["kind"]
+    event = payload.get("event", {})
+    if isinstance(event, dict) and isinstance(event.get("kind"), str):
+        return event["kind"]
+    return None
+
+
 def extract_identity_anchor(payload: Dict[str, Any]) -> Optional[Dict[str, Any]]:
     """Extracts identity_anchor from either a standard/compact request or a split_cache payload."""
     if "static_prefix" in payload and isinstance(payload["static_prefix"], dict):
@@ -119,6 +132,24 @@ def extract_identity_anchor(payload: Dict[str, Any]) -> Optional[Dict[str, Any]]
             return anchor
     anchor = payload.get("identity_anchor")
     return anchor if isinstance(anchor, dict) else None
+
+
+def extract_recent_replies(payload: Dict[str, Any], *, limit: int = 6) -> List[str]:
+    """Extracts recent resolved character replies from a standard or split_cache payload."""
+    recent = None
+    if "dynamic_turn" in payload and isinstance(payload["dynamic_turn"], dict):
+        recent = payload["dynamic_turn"].get("recent")
+    if recent is None:
+        recent = payload.get("recent")
+    if not isinstance(recent, list):
+        return []
+    replies: List[str] = []
+    for item in recent:
+        if isinstance(item, dict):
+            rep = item.get("reply")
+            if isinstance(rep, str) and rep.strip():
+                replies.append(rep.strip())
+    return replies[-limit:] if limit > 0 else replies
 
 
 def build_messages(
@@ -214,6 +245,31 @@ def check_copied_anchor_words(identity_anchor: Dict[str, Any], reply: str) -> Op
     return None
 
 
+def check_repeated_reply_phrase(
+    recent_replies: List[str],
+    reply: str,
+    *,
+    min_words: int = 7,
+) -> Optional[str]:
+    """Flags when `reply` recycles a `min_words`+ consecutive phrase from recent turns."""
+    reply_words = re.findall(r"[a-z0-9']+", reply.lower())
+    if len(reply_words) < min_words:
+        return None
+    reply_ngrams = {
+        " ".join(reply_words[i : i + min_words])
+        for i in range(len(reply_words) - min_words + 1)
+    }
+    for prev in recent_replies:
+        prev_words = re.findall(r"[a-z0-9']+", prev.lower())
+        if len(prev_words) < min_words:
+            continue
+        for i in range(len(prev_words) - min_words + 1):
+            phrase = " ".join(prev_words[i : i + min_words])
+            if phrase in reply_ngrams:
+                return phrase
+    return None
+
+
 def _extract_json_object(text: str) -> Optional[Dict[str, Any]]:
     text = text.strip()
     try:
@@ -250,6 +306,8 @@ def parse_decision(
     *,
     character_id: Optional[str] = None,
     identity_anchor: Optional[Dict[str, Any]] = None,
+    recent_replies: Optional[List[str]] = None,
+    require_reply: bool = False,
     check_jargon: bool = True,
 ) -> Tuple[Optional[Dict[str, Any]], Optional[str], List[str]]:
     """Parses and validates an SLM output into a golem_loop.resolve() decision dict."""
@@ -337,7 +395,41 @@ def parse_decision(
                 if not isinstance(sources, list) or any(not isinstance(s, str) for s in sources):
                     issues.append("learning.sources must be an array of strings")
 
+    if "remember" in obj:
+        raw_rem = obj["remember"]
+        if isinstance(raw_rem, dict):
+            rem_items = [raw_rem]
+        elif isinstance(raw_rem, list) and all(isinstance(item, dict) for item in raw_rem):
+            rem_items = raw_rem
+        else:
+            rem_items = []
+            issues.append("remember must be a memory object or array of memory objects")
+        for item in rem_items:
+            mem_id = item.get("id")
+            if mem_id is not None:
+                if not isinstance(mem_id, str) or not mem_id.strip():
+                    issues.append("remember.id must be a non-empty string")
+                elif mem_id.strip().startswith("dream:"):
+                    issues.append("remember.id cannot start with reserved prefix 'dream:'")
+            kind = item.get("kind", "detailed")
+            if not isinstance(kind, str) or kind.strip() not in VALID_REMEMBER_KINDS:
+                issues.append("remember.kind must be detailed, footnote, or dream")
+            summary = item.get("summary")
+            if not isinstance(summary, str) or not summary.strip():
+                issues.append("remember.summary must be a non-empty string")
+            cues = item.get("cues")
+            has_cues = (
+                isinstance(cues, str) and bool(cues.strip())
+            ) or (
+                isinstance(cues, list)
+                and any(isinstance(c, str) and c.strip() for c in cues)
+            )
+            if not has_cues:
+                issues.append("remember.cues must include at least one recall cue")
+
     reply = obj.get("reply")
+    if require_reply and (not isinstance(reply, str) or not reply.strip()):
+        issues.append("incoming event requires a non-empty reply string")
     if isinstance(reply, str):
         if check_jargon:
             issues.extend(check_reply_jargon(reply))
@@ -346,6 +438,12 @@ def parse_decision(
             if copied_field:
                 issues.append(
                     f"reply copies 8+ consecutive words from identity_anchor field {copied_field}"
+                )
+        if recent_replies:
+            repeated = check_repeated_reply_phrase(recent_replies, reply)
+            if repeated:
+                issues.append(
+                    f"reply repeats phrase {repeated!r} from recent turns; vary your phrasing"
                 )
 
     if character_id and "character_id" not in obj:

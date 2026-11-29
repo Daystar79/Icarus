@@ -5,6 +5,7 @@ from icarus.decision import (
     compact_request,
     extract_event_id,
     extract_identity_anchor,
+    extract_recent_replies,
     parse_decision,
 )
 
@@ -67,13 +68,28 @@ class TestDecisionParsing(unittest.TestCase):
         raw = (
             '{"id":"evt_06","action":"Rests.","dream":{"scene":"Rain on glass."},'
             '"notebook":{"op":"add","title":"Routes","text":"Avoid the north pier."},'
-            '"remember":"north pier","dialect":"clipped coastal cadence"}'
+            '"remember":{"summary":"Avoid the north pier after dusk.","cues":["north pier"]},'
+            '"dialect":"clipped coastal cadence"}'
         )
         decision, _, issues = parse_decision(raw, expected_event_id="evt_06")
         self.assertEqual(issues, [])
         self.assertIsNotNone(decision)
         self.assertEqual(decision["dream"]["scene"], "Rain on glass.")
-        self.assertEqual(decision["remember"], "north pier")
+        self.assertEqual(decision["remember"]["summary"], "Avoid the north pier after dusk.")
+
+    def test_rejects_invalid_remember_payloads(self):
+        bad_str = '{"id":"evt_06b","remember":"north pier"}'
+        decision, _, issues = parse_decision(bad_str, expected_event_id="evt_06b")
+        self.assertIsNone(decision)
+        self.assertTrue(any("remember must be a memory object" in i for i in issues))
+
+        bad_fields = '{"id":"evt_06c","remember":{"id":"dream:bad","kind":"bogus","summary":"","cues":[]}}'
+        decision2, _, issues2 = parse_decision(bad_fields, expected_event_id="evt_06c")
+        self.assertIsNone(decision2)
+        self.assertTrue(any("dream:" in i for i in issues2))
+        self.assertTrue(any("remember.kind" in i for i in issues2))
+        self.assertTrue(any("remember.summary" in i for i in issues2))
+        self.assertTrue(any("remember.cues" in i for i in issues2))
 
     def test_rejects_misplaced_and_extra_think_tags(self):
         misplaced = '{"id":"evt_07","action":"Waits."} [THINK]late[/THINK]'
@@ -176,6 +192,37 @@ class TestDecisionParsing(unittest.TestCase):
         }
         self.assertEqual(extract_event_id(split), "evt_split")
         self.assertEqual(extract_identity_anchor(split), {"name": "Selene"})
+
+    def test_rejects_repeated_phrase_from_recent_replies(self):
+        payload = {
+            "event": {"id": "evt_14"},
+            "recent": [
+                {"id": "evt_12", "reply": "Yes. I am here. You can stay close if you want; I will hear you."},
+            ],
+        }
+        recent = extract_recent_replies(payload)
+        self.assertEqual(len(recent), 1)
+
+        repeated = '{"id":"evt_14","reply":"The room is quiet. You can stay close if you want; I will hear you."}'
+        decision, _, issues = parse_decision(
+            repeated, expected_event_id="evt_14", recent_replies=recent
+        )
+        self.assertIsNone(decision)
+        self.assertTrue(any("repeats phrase" in i for i in issues))
+
+        short_overlap = '{"id":"evt_14","reply":"She lets the breath settle and looks out the window."}'
+        decision_short, _, issues_short = parse_decision(
+            short_overlap, expected_event_id="evt_14", recent_replies=recent
+        )
+        self.assertEqual(issues_short, [])
+        self.assertIsNotNone(decision_short)
+
+        fresh = '{"id":"evt_14","reply":"The kettle is still warm on the stove."}'
+        decision2, _, issues2 = parse_decision(
+            fresh, expected_event_id="evt_14", recent_replies=recent
+        )
+        self.assertEqual(issues2, [])
+        self.assertIsNotNone(decision2)
 
 
 if __name__ == "__main__":

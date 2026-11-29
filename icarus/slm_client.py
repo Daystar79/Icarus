@@ -76,6 +76,10 @@ class OpenAICompatibleSLMClient:
         max_tokens: int = 768,
         grammar: Optional[str] = None,
         cache_prompt: Optional[bool] = None,
+        frequency_penalty: Optional[float] = None,
+        presence_penalty: Optional[float] = None,
+        dry_multiplier: Optional[float] = None,
+        dry_allowed_length: Optional[int] = None,
     ) -> str:
         url = f"{self.base_url}/chat/completions"
         payload: Dict[str, Any] = {
@@ -90,6 +94,15 @@ class OpenAICompatibleSLMClient:
         if cache_prompt is not None:
             # Supported by llama.cpp llama-server for KV-cache prefix reuse
             payload["cache_prompt"] = cache_prompt
+        if frequency_penalty is not None and frequency_penalty != 0.0:
+            payload["frequency_penalty"] = frequency_penalty
+        if presence_penalty is not None and presence_penalty != 0.0:
+            payload["presence_penalty"] = presence_penalty
+        if dry_multiplier is not None and dry_multiplier > 0.0:
+            # Supported by llama.cpp llama-server (DRY n-gram repetition sampler)
+            payload["dry_multiplier"] = dry_multiplier
+            if dry_allowed_length is not None:
+                payload["dry_allowed_length"] = dry_allowed_length
 
         body_bytes = json.dumps(payload).encode("utf-8")
         headers = self._headers(json_body=True)

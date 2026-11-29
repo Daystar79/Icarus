@@ -1,25 +1,28 @@
 # GBNF grammar for llama.cpp constrained decoding of golem_loop.resolve() decisions.
 # Allows an optional leading [THINK]...[/THINK] block (including `[` characters inside)
-# followed by a top-level JSON object.
+# followed by a top-level Golem decision JSON object with typed valid decision keys.
 
-root       ::= think? ws object ws
-think      ::= "[THINK]" think-char* "[/THINK]"
-think-char ::= [^[]
-             | "[" [^/]
-             | "[/" [^T]
-             | "[/T" [^H]
-             | "[/TH" [^I]
-             | "[/THI" [^N]
-             | "[/THIN" [^K]
-             | "[/THINK" [^\]]
+root           ::= think? ws decision-obj ws
+think          ::= "[THINK]" think-char* "[/THINK]"
+think-char     ::= [^[] | "[" [^/] | "[/" [^T] | "[/T" [^H] | "[/TH" [^I] | "[/THI" [^N] | "[/THIN" [^K] | "[/THINK" [^\]]
 
-object     ::= "{" ws ( pair ( ws "," ws pair )* )? ws "}"
-pair       ::= string ws ":" ws value
+decision-obj   ::= "{" ws "\"id\"" ws ":" ws string ( ws "," ws decision-pair )* ws "}"
+decision-pair  ::= "\"character_id\"" ws ":" ws string | "\"action\"" ws ":" ws string | "\"outcome\"" ws ":" ws string | "\"reply\"" ws ":" ws string | "\"appraisal\"" ws ":" ws appraisal-obj | "\"experience\"" ws ":" ws object | "\"activity\"" ws ":" ws activity-obj | "\"goal_events\"" ws ":" ws array | "\"plans\"" ws ":" ws array | "\"learning\"" ws ":" ws object | "\"remember\"" ws ":" ws ( object | array ) | "\"dialect\"" ws ":" ws value | "\"dream\"" ws ":" ws value | "\"notebook\"" ws ":" ws value
 
-array      ::= "[" ws ( value ( ws "," ws value )* )? ws "]"
+appraisal-obj  ::= "{" ws ( appraisal-pair ( ws "," ws appraisal-pair )* )? ws "}"
+appraisal-pair ::= appraisal-key ws ":" ws number
+appraisal-key  ::= "\"interest\"" | "\"attraction\"" | "\"disgust\"" | "\"unease\"" | "\"uncertainty\""
 
-value      ::= object | array | string | number | "true" | "false" | "null"
+activity-obj   ::= "{" ws "\"op\"" ws ":" ws activity-op ( ws "," ws pair )* ws "}"
+activity-op    ::= "\"start\"" | "\"complete\"" | "\"extend\"" | "\"interrupt\"" | "\"resume\""
 
-string     ::= "\"" ( [^"\\\x7F\x00-\x1F] | "\\" ( ["\\/bfnrt] | "u" [0-9a-fA-F]{4} ) )* "\""
-number     ::= "-"? ( "0" | [1-9] [0-9]* ) ( "." [0-9]+ )? ( [eE] [+-]? [0-9]+ )?
-ws         ::= [ \t\n\r]*
+object         ::= "{" ws ( pair ( ws "," ws pair )* )? ws "}"
+pair           ::= string ws ":" ws value
+
+array          ::= "[" ws ( value ( ws "," ws value )* )? ws "]"
+
+value          ::= object | array | string | number | "true" | "false" | "null"
+
+string         ::= "\"" ( [^"\\\x7F\x00-\x1F] | "\\" ( ["\\/bfnrt] | "u" [0-9a-fA-F]{4} ) )* "\""
+number         ::= "-"? ( "0" | [1-9] [0-9]* ) ( "." [0-9]+ )? ( [eE] [+-]? [0-9]+ )?
+ws             ::= [ \t\n\r]*

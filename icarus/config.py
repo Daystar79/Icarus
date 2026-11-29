@@ -31,6 +31,18 @@ class IcarusConfig:
     temperature: float = field(
         default_factory=lambda: float(os.environ.get("ICARUS_TEMPERATURE", "0.7"))
     )
+    frequency_penalty: float = field(
+        default_factory=lambda: float(os.environ.get("ICARUS_FREQUENCY_PENALTY", "0.4"))
+    )
+    presence_penalty: float = field(
+        default_factory=lambda: float(os.environ.get("ICARUS_PRESENCE_PENALTY", "0.4"))
+    )
+    dry_multiplier: float = field(
+        default_factory=lambda: float(os.environ.get("ICARUS_DRY_MULTIPLIER", "0.5"))
+    )
+    dry_allowed_length: int = field(
+        default_factory=lambda: int(os.environ.get("ICARUS_DRY_ALLOWED_LENGTH", "6"))
+    )
     max_tokens: int = field(
         default_factory=lambda: int(os.environ.get("ICARUS_MAX_TOKENS", "768"))
     )

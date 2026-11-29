@@ -67,6 +67,28 @@ class TestLoopHost(unittest.TestCase):
         self.assertIn("copies 8+ consecutive words", str(ctx.exception))
         self.assertEqual(len(client.calls), 2)
 
+    def test_repetition_retry_raises_temperature_and_penalties(self):
+        client = _FakeSLMClient(
+            [
+                '{"id":"evt_rep","reply":"Quiet now. You can stay close if you want; I will hear you."}',
+                '{"id":"evt_rep","reply":"I put the mug down by the window."}',
+            ]
+        )
+        cfg = IcarusConfig(temperature=0.7, frequency_penalty=0.4, presence_penalty=0.4, max_retries=2)
+        decide = make_decide_callback(client, cfg)
+        payload = {
+            "event": {"id": "evt_rep", "kind": "incoming", "context": "What next?"},
+            "recent": [
+                {"id": "prev", "reply": "You can stay close if you want; I will hear you."}
+            ],
+        }
+        decision = decide(payload)
+        self.assertEqual(decision["reply"], "I put the mug down by the window.")
+        self.assertGreater(client.calls[1][1]["temperature"], client.calls[0][1]["temperature"])
+        self.assertGreater(
+            client.calls[1][1]["frequency_penalty"], client.calls[0][1]["frequency_penalty"]
+        )
+
     def test_cli_wake_propagates_full_request_compact_flag(self):
         wake_calls = []
 
