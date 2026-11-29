@@ -42,10 +42,46 @@ ALLOWED_DECISION_KEYS = {
     "goal_events",
     "plans",
     "learning",
+    "remember",
+    "dialect",
+    "dream",
+    "notebook",
 }
 
 VALID_APPRAISAL_KEYS = {"interest", "attraction", "disgust", "unease", "uncertainty"}
 VALID_ACTIVITY_OPS = {"start", "complete", "extend", "interrupt", "resume"}
+
+FORBIDDEN_CONTROL_TOKENS = (
+    "[INST]",
+    "[/INST]",
+    "[SYSTEM_PROMPT]",
+    "[/SYSTEM_PROMPT]",
+    "<s>",
+    "</s>",
+    "<think>",
+    "</think>",
+)
+
+BANNED_PROSE_JARGON = (
+    r"\bpolyvagal\b",
+    r"\bZ[1-6]\b",
+    r"\bsomatic zone",
+    r"\breactive regime\b",
+    r"\bdeliberative regime\b",
+    r"\bcognitive_regime\b",
+    r"\bcognitive bias\b",
+    r"\barbitration_status\b",
+    r"\bbypassed_reactive\b",
+    r"\bmask_strain\b",
+    r"\bmask strain\b",
+    r"\binner split\b",
+    r"\bsubconscious_visceral_truth\b",
+    r"\bconscious_rationalization\b",
+    r"\bpolyvagal_mode\b",
+    r"\bDEFENSIVE_ACTIVE\b",
+    r"\bGENERATIVE_ACTIVE\b",
+)
+_BANNED_PROSE_JARGON_RE = [re.compile(pat, re.IGNORECASE) for pat in BANNED_PROSE_JARGON]
 
 FENCE_RE = re.compile(r"```(?:json)?\s*(\{.*?\})\s*```", re.DOTALL)
 
@@ -73,6 +109,16 @@ def extract_event_id(payload: Dict[str, Any]) -> str:
     if isinstance(event, dict) and isinstance(event.get("id"), str):
         return event["id"]
     raise ValueError("Pending payload does not contain a string event.id")
+
+
+def extract_identity_anchor(payload: Dict[str, Any]) -> Optional[Dict[str, Any]]:
+    """Extracts identity_anchor from either a standard/compact request or a split_cache payload."""
+    if "static_prefix" in payload and isinstance(payload["static_prefix"], dict):
+        anchor = payload["static_prefix"].get("identity_anchor")
+        if isinstance(anchor, dict):
+            return anchor
+    anchor = payload.get("identity_anchor")
+    return anchor if isinstance(anchor, dict) else None
 
 
 def build_messages(
@@ -111,8 +157,61 @@ def split_think_and_body(raw_text: str) -> Tuple[Optional[str], str, List[str]]:
             return None, stripped, ["Unclosed [THINK] block"]
         think = stripped[len("[THINK]") : end_idx].strip()
         body = stripped[end_idx + len("[/THINK]") :].strip()
+        if "[THINK]" in think:
+            issues.append("Nested [THINK] tag inside leading [THINK] block")
+        if "[THINK]" in body or "[/THINK]" in body:
+            issues.append("Extra [THINK] tag outside leading block")
         return think, body, issues
+    if "[THINK]" in stripped or "[/THINK]" in stripped:
+        issues.append("[THINK] tag must appear only at the start of the turn")
     return None, stripped, issues
+
+
+def check_forbidden_tokens(text: str, label: str = "output") -> List[str]:
+    """Detects forbidden control tokens that must never appear in assistant output."""
+    issues: List[str] = []
+    for tok in FORBIDDEN_CONTROL_TOKENS:
+        if tok in text:
+            issues.append(f"Forbidden control token {tok} in {label}")
+    return issues
+
+
+def check_reply_jargon(reply: str) -> List[str]:
+    """Detects leaked Simulacra/Golem engine jargon in rendered reply text."""
+    issues: List[str] = []
+    for pattern in _BANNED_PROSE_JARGON_RE:
+        match = pattern.search(reply)
+        if match:
+            issues.append(f"Jargon leak in reply: {match.group(0)!r}")
+    return issues
+
+
+def check_copied_anchor_words(identity_anchor: Dict[str, Any], reply: str) -> Optional[str]:
+    """Mirrors golem_loop.copied_card_field: flags 8+ consecutive words copied from card fields."""
+    reply_words = re.findall(r"[a-z0-9']+", reply.lower())
+    if len(reply_words) < 8:
+        return None
+    reply_ngrams = {" ".join(reply_words[i : i + 8]) for i in range(len(reply_words) - 7)}
+
+    candidates: List[Tuple[str, str]] = []
+    for key in ("cognitive_bias", "cognitive_gift"):
+        val = identity_anchor.get(key)
+        if isinstance(val, str):
+            candidates.append((key, val))
+    voice = identity_anchor.get("voice")
+    if isinstance(voice, dict):
+        for k, v in voice.items():
+            if isinstance(v, str):
+                candidates.append((f"voice.{k}", v))
+
+    for field_name, text in candidates:
+        words = re.findall(r"[a-z0-9']+", text.lower())
+        if len(words) < 8:
+            continue
+        for i in range(len(words) - 7):
+            if " ".join(words[i : i + 8]) in reply_ngrams:
+                return field_name
+    return None
 
 
 def _extract_json_object(text: str) -> Optional[Dict[str, Any]]:
@@ -150,9 +249,13 @@ def parse_decision(
     expected_event_id: str,
     *,
     character_id: Optional[str] = None,
+    identity_anchor: Optional[Dict[str, Any]] = None,
+    check_jargon: bool = True,
 ) -> Tuple[Optional[Dict[str, Any]], Optional[str], List[str]]:
     """Parses and validates an SLM output into a golem_loop.resolve() decision dict."""
     think, body, issues = split_think_and_body(raw_text)
+    issues.extend(check_forbidden_tokens(raw_text, "output"))
+
     obj = _extract_json_object(body)
     if obj is None:
         issues.append("Output does not contain a valid JSON object")
@@ -171,6 +274,10 @@ def parse_decision(
     if unknown:
         issues.append(f"Unexpected decision keys: {', '.join(unknown)}")
 
+    for text_key in ("action", "outcome", "reply"):
+        if text_key in obj and not isinstance(obj[text_key], str):
+            issues.append(f"{text_key} must be a string")
+
     appraisal = obj.get("appraisal")
     if appraisal is not None:
         if not isinstance(appraisal, dict):
@@ -179,15 +286,67 @@ def parse_decision(
             for key, val in appraisal.items():
                 if key not in VALID_APPRAISAL_KEYS:
                     issues.append(f"Invalid appraisal key: {key}")
-                elif not isinstance(val, (int, float)) or not (0 <= val <= 100):
+                elif isinstance(val, bool) or not isinstance(val, (int, float)) or not (0 <= val <= 100):
                     issues.append(f"Appraisal {key} out of range 0..100: {val!r}")
 
     activity = obj.get("activity")
+    activity_op: Optional[str] = None
     if activity is not None:
         if not isinstance(activity, dict):
             issues.append("activity must be an object")
-        elif activity.get("op") not in VALID_ACTIVITY_OPS:
-            issues.append(f"Invalid activity.op: {activity.get('op')!r}")
+        else:
+            activity_op = activity.get("op")
+            if activity_op not in VALID_ACTIVITY_OPS:
+                issues.append(f"Invalid activity.op: {activity_op!r}")
+
+    experience = obj.get("experience")
+    if experience is not None:
+        if not isinstance(experience, dict):
+            issues.append("experience must be an object")
+        else:
+            stimulus = experience.get("stimulus")
+            if stimulus is not None and not isinstance(stimulus, dict):
+                issues.append("experience.stimulus must be an object")
+            if activity_op == "start":
+                has_food = "food_intake" in experience or (
+                    isinstance(stimulus, dict) and "food_intake" in stimulus
+                )
+                if has_food:
+                    issues.append("food_intake must not be set when activity.op is 'start'")
+            if "appraisal" in obj and "appraisal" in experience:
+                issues.append("Supply appraisal once, not in both top-level and experience")
+
+    plans = obj.get("plans")
+    if plans is not None:
+        if not isinstance(plans, list) or any(not isinstance(plan, dict) for plan in plans):
+            issues.append("plans must be an array of objects")
+
+    learning = obj.get("learning")
+    if learning is not None:
+        if not isinstance(learning, dict):
+            issues.append("learning must be an object")
+        else:
+            topic = learning.get("topic")
+            if not isinstance(topic, str) or not topic.strip():
+                issues.append("learning.topic must be a non-empty string")
+            observation = learning.get("observation")
+            if not isinstance(observation, str) or not observation.strip():
+                issues.append("learning.observation must be a non-empty string")
+            sources = learning.get("sources")
+            if sources is not None:
+                if not isinstance(sources, list) or any(not isinstance(s, str) for s in sources):
+                    issues.append("learning.sources must be an array of strings")
+
+    reply = obj.get("reply")
+    if isinstance(reply, str):
+        if check_jargon:
+            issues.extend(check_reply_jargon(reply))
+        if identity_anchor:
+            copied_field = check_copied_anchor_words(identity_anchor, reply)
+            if copied_field:
+                issues.append(
+                    f"reply copies 8+ consecutive words from identity_anchor field {copied_field}"
+                )
 
     if character_id and "character_id" not in obj:
         obj["character_id"] = character_id

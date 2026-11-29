@@ -1,6 +1,12 @@
 import unittest
 
-from icarus.decision import build_messages, compact_request, parse_decision
+from icarus.decision import (
+    build_messages,
+    compact_request,
+    extract_event_id,
+    extract_identity_anchor,
+    parse_decision,
+)
 
 
 class TestDecisionParsing(unittest.TestCase):
@@ -56,6 +62,120 @@ class TestDecisionParsing(unittest.TestCase):
         self.assertIn("Talia", msgs[0]["content"])
         self.assertEqual(msgs[1]["role"], "user")
         self.assertIn("evt_05", msgs[1]["content"])
+
+    def test_accepts_simulacra_extended_decision_keys(self):
+        raw = (
+            '{"id":"evt_06","action":"Rests.","dream":{"scene":"Rain on glass."},'
+            '"notebook":{"op":"add","title":"Routes","text":"Avoid the north pier."},'
+            '"remember":"north pier","dialect":"clipped coastal cadence"}'
+        )
+        decision, _, issues = parse_decision(raw, expected_event_id="evt_06")
+        self.assertEqual(issues, [])
+        self.assertIsNotNone(decision)
+        self.assertEqual(decision["dream"]["scene"], "Rain on glass.")
+        self.assertEqual(decision["remember"], "north pier")
+
+    def test_rejects_misplaced_and_extra_think_tags(self):
+        misplaced = '{"id":"evt_07","action":"Waits."} [THINK]late[/THINK]'
+        decision, _, issues = parse_decision(misplaced, expected_event_id="evt_07")
+        self.assertIsNone(decision)
+        self.assertTrue(any("start of the turn" in i for i in issues))
+
+        extra = '[THINK]ok[/THINK] {"id":"evt_07","action":"[THINK]bad[/THINK]"}'
+        decision2, _, issues2 = parse_decision(extra, expected_event_id="evt_07")
+        self.assertIsNone(decision2)
+        self.assertTrue(any("Extra [THINK]" in i for i in issues2))
+
+        unclosed = '[THINK]never closed {"id":"evt_07"}'
+        decision3, _, issues3 = parse_decision(unclosed, expected_event_id="evt_07")
+        self.assertIsNone(decision3)
+        self.assertTrue(any("Unclosed [THINK]" in i for i in issues3))
+
+    def test_rejects_forbidden_control_tokens(self):
+        for tok in ("<think>", "[INST]", "[/INST]", "[SYSTEM_PROMPT]", "<s>", "</s>"):
+            raw = f'{{"id":"evt_08","reply":"Hello {tok} there."}}'
+            decision, _, issues = parse_decision(raw, expected_event_id="evt_08")
+            self.assertIsNone(decision, f"Expected failure for {tok}")
+            self.assertTrue(any(tok in i for i in issues))
+
+    def test_rejects_food_intake_on_activity_start_and_allows_on_complete(self):
+        bad_start = (
+            '{"id":"evt_09","activity":{"op":"start","kind":"meal"},'
+            '"experience":{"stimulus":{"food_intake":30}}}'
+        )
+        decision, _, issues = parse_decision(bad_start, expected_event_id="evt_09")
+        self.assertIsNone(decision)
+        self.assertTrue(any("food_intake" in i for i in issues))
+
+        good_complete = (
+            '{"id":"evt_09","activity":{"op":"complete","kind":"meal"},'
+            '"experience":{"stimulus":{"food_intake":30}}}'
+        )
+        decision2, _, issues2 = parse_decision(good_complete, expected_event_id="evt_09")
+        self.assertEqual(issues2, [])
+        self.assertIsNotNone(decision2)
+
+    def test_rejects_bool_appraisal_and_duplicate_appraisal(self):
+        raw_bool = '{"id":"evt_10","appraisal":{"unease":true}}'
+        decision, _, issues = parse_decision(raw_bool, expected_event_id="evt_10")
+        self.assertIsNone(decision)
+        self.assertTrue(any("out of range" in i for i in issues))
+
+        raw_dup = '{"id":"evt_10","appraisal":{"unease":20},"experience":{"appraisal":{"unease":20}}}'
+        decision2, _, issues2 = parse_decision(raw_dup, expected_event_id="evt_10")
+        self.assertIsNone(decision2)
+        self.assertTrue(any("Supply appraisal once" in i for i in issues2))
+
+    def test_validates_types_for_text_plans_and_learning(self):
+        raw = (
+            '{"id":"evt_11","action":123,"outcome":["bad"],"reply":false,'
+            '"plans":["not_a_dict"],'
+            '"learning":{"topic":"","observation":"","sources":[1,2]}}'
+        )
+        decision, _, issues = parse_decision(raw, expected_event_id="evt_11")
+        self.assertIsNone(decision)
+        self.assertTrue(any("action must be a string" in i for i in issues))
+        self.assertTrue(any("outcome must be a string" in i for i in issues))
+        self.assertTrue(any("reply must be a string" in i for i in issues))
+        self.assertTrue(any("plans must be an array of objects" in i for i in issues))
+        self.assertTrue(any("learning.topic" in i for i in issues))
+        self.assertTrue(any("learning.observation" in i for i in issues))
+        self.assertTrue(any("learning.sources" in i for i in issues))
+
+    def test_rejects_jargon_and_copied_card_words_in_reply(self):
+        raw_jargon = '{"id":"evt_12","reply":"My polyvagal state is shifting into Z2 right now."}'
+        decision, _, issues = parse_decision(raw_jargon, expected_event_id="evt_12")
+        self.assertIsNone(decision)
+        self.assertTrue(any("Jargon leak" in i for i in issues))
+
+        anchor = {
+            "voice": {
+                "baseline": "Speaks in clipped coastal cadences whenever harbor fog rolls past the seawall."
+            }
+        }
+        raw_copy = (
+            '{"id":"evt_13","reply":"She speaks in clipped coastal cadences whenever harbor fog rolls past the seawall."}'
+        )
+        decision2, _, issues2 = parse_decision(
+            raw_copy, expected_event_id="evt_13", identity_anchor=anchor
+        )
+        self.assertIsNone(decision2)
+        self.assertTrue(any("copies 8+ consecutive words" in i for i in issues2))
+
+    def test_extract_event_id_and_identity_anchor_for_both_payload_shapes(self):
+        standard = {
+            "event": {"id": "evt_std"},
+            "identity_anchor": {"name": "Talia"},
+        }
+        self.assertEqual(extract_event_id(standard), "evt_std")
+        self.assertEqual(extract_identity_anchor(standard), {"name": "Talia"})
+
+        split = {
+            "static_prefix": {"identity_anchor": {"name": "Selene"}},
+            "dynamic_turn": {"event": {"id": "evt_split"}},
+        }
+        self.assertEqual(extract_event_id(split), "evt_split")
+        self.assertEqual(extract_identity_anchor(split), {"name": "Selene"})
 
 
 if __name__ == "__main__":

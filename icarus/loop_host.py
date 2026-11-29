@@ -4,15 +4,24 @@ from __future__ import annotations
 
 import argparse
 import json
+import logging
+import signal
 import sys
-import time
+import threading
 import uuid
 from pathlib import Path
 from typing import Any, Callable, Dict, Optional
 
 from .config import IcarusConfig
-from .decision import build_messages, extract_event_id, parse_decision
+from .decision import (
+    build_messages,
+    extract_event_id,
+    extract_identity_anchor,
+    parse_decision,
+)
 from .slm_client import OpenAICompatibleSLMClient
+
+LOGGER = logging.getLogger("icarus.loop_host")
 
 
 def load_golem_loop(simulacra_path: Path):
@@ -44,20 +53,27 @@ def make_decide_callback(
 
     def decide(payload: Dict[str, Any]) -> Dict[str, Any]:
         event_id = extract_event_id(payload)
+        identity_anchor = extract_identity_anchor(payload)
         messages = build_messages(payload, compact=config.compact_request)
         last_issues = []
 
         for attempt in range(config.max_retries + 1):
-            raw = client.chat_completion(
-                messages,
-                temperature=config.temperature if attempt == 0 else max(0.2, config.temperature - 0.3),
-                max_tokens=config.max_tokens,
-                grammar=grammar_text,
-            )
+            call_kwargs: Dict[str, Any] = {
+                "temperature": config.temperature
+                if attempt == 0
+                else max(0.2, config.temperature - 0.3),
+                "max_tokens": config.max_tokens,
+                "grammar": grammar_text,
+            }
+            if config.split_cache:
+                call_kwargs["cache_prompt"] = True
+
+            raw = client.chat_completion(messages, **call_kwargs)
             decision, think, issues = parse_decision(
                 raw,
                 expected_event_id=event_id,
                 character_id=character_id,
+                identity_anchor=identity_anchor,
             )
             if decision is not None:
                 if think and on_think:
@@ -71,7 +87,7 @@ def make_decide_callback(
                     "role": "user",
                     "content": (
                         f"Your previous JSON failed validation: {'; '.join(issues)}. "
-                        f"Respond with ONLY one valid JSON object whose \"id\" is \"{event_id}\"."
+                        f'Respond with ONLY one valid JSON object whose "id" is "{event_id}".'
                     ),
                 }
             )
@@ -91,6 +107,98 @@ def _build_client(config: IcarusConfig) -> OpenAICompatibleSLMClient:
         api_key=config.slm_api_key,
         timeout_seconds=config.timeout_seconds,
     )
+
+
+def _configure_logging() -> None:
+    if not logging.getLogger().handlers:
+        logging.basicConfig(
+            level=logging.INFO,
+            format="%(asctime)s %(levelname)s %(name)s %(message)s",
+            stream=sys.stderr,
+        )
+
+
+def run_daemon(
+    gl: Any,
+    db: Path,
+    decide: Callable[[Dict[str, Any]], Dict[str, Any]],
+    config: IcarusConfig,
+    *,
+    interval_seconds: int = 300,
+    character_id: Optional[str] = None,
+    stop_event: Optional[threading.Event] = None,
+    max_ticks: Optional[int] = None,
+) -> int:
+    """Runs the scheduled autonomous heartbeat loop with graceful signal handling."""
+    _configure_logging()
+    shutdown = stop_event or threading.Event()
+    previous_handlers: Dict[int, Any] = {}
+
+    if threading.current_thread() is threading.main_thread():
+        def _handle_signal(signum: int, _frame: Any) -> None:
+            LOGGER.info(
+                json.dumps(
+                    {
+                        "event": "daemon_signal",
+                        "signal": signal.Signals(signum).name,
+                    }
+                )
+            )
+            shutdown.set()
+
+        for sig in (signal.SIGINT, signal.SIGTERM):
+            previous_handlers[sig] = signal.getsignal(sig)
+            signal.signal(sig, _handle_signal)
+
+    LOGGER.info(
+        json.dumps(
+            {
+                "event": "daemon_start",
+                "db": str(db),
+                "interval_seconds": interval_seconds,
+                "compact": config.compact_request,
+                "split_cache": config.split_cache,
+                "character_id": character_id,
+            }
+        )
+    )
+
+    ticks = 0
+    try:
+        while not shutdown.is_set():
+            try:
+                result = gl.wake_character(
+                    db,
+                    decide,
+                    compact=config.compact_request,
+                    split_cache=config.split_cache,
+                    character_id=character_id,
+                )
+                print(json.dumps(result, ensure_ascii=False), flush=True)
+            except KeyboardInterrupt:
+                shutdown.set()
+                break
+            except Exception as exc:
+                LOGGER.warning(
+                    json.dumps(
+                        {
+                            "event": "daemon_wake_error",
+                            "error": str(exc),
+                        }
+                    )
+                )
+
+            ticks += 1
+            if max_ticks is not None and ticks >= max_ticks:
+                break
+            if shutdown.wait(timeout=max(0, interval_seconds)):
+                break
+    finally:
+        for sig, handler in previous_handlers.items():
+            signal.signal(sig, handler)
+        LOGGER.info(json.dumps({"event": "daemon_stop", "ticks": ticks}))
+
+    return 0
 
 
 def main(argv: Optional[list[str]] = None) -> int:
@@ -126,6 +234,8 @@ def main(argv: Optional[list[str]] = None) -> int:
     p_daemon.add_argument("--character-id", default=None)
     p_daemon.add_argument("--interval-seconds", type=int, default=300)
 
+    sub.add_parser("health", help="Check whether the configured SLM endpoint is reachable")
+
     args = parser.parse_args(argv)
     config = IcarusConfig()
     if args.simulacra_path:
@@ -140,6 +250,12 @@ def main(argv: Optional[list[str]] = None) -> int:
         config.split_cache = True
     if args.use_grammar:
         config.use_grammar = True
+
+    if args.cmd == "health":
+        client = _build_client(config)
+        ok = client.health_check()
+        print(json.dumps({"ok": ok, "slm_base_url": config.slm_base_url}))
+        return 0 if ok else 1
 
     gl = load_golem_loop(config.simulacra_path)
 
@@ -168,7 +284,7 @@ def main(argv: Optional[list[str]] = None) -> int:
             args.db,
             decide,
             event=event,
-            compact=True,
+            compact=config.compact_request,
             split_cache=config.split_cache,
             character_id=args.character_id,
         )
@@ -196,7 +312,7 @@ def main(argv: Optional[list[str]] = None) -> int:
                 args.db,
                 decide,
                 event=event,
-                compact=True,
+                compact=config.compact_request,
                 split_cache=config.split_cache,
                 character_id=args.character_id,
             )
@@ -207,23 +323,14 @@ def main(argv: Optional[list[str]] = None) -> int:
         return 0
 
     if args.cmd == "daemon":
-        print(f"Icarus heartbeat daemon running every {args.interval_seconds}s on {args.db}")
-        while True:
-            try:
-                result = gl.wake_character(
-                    args.db,
-                    decide,
-                    compact=True,
-                    split_cache=config.split_cache,
-                    character_id=args.character_id,
-                )
-                print(json.dumps(result, ensure_ascii=False), flush=True)
-            except KeyboardInterrupt:
-                break
-            except Exception as exc:
-                print(f"[WARN] Wake failed: {exc}", file=sys.stderr, flush=True)
-            time.sleep(args.interval_seconds)
-        return 0
+        return run_daemon(
+            gl,
+            args.db,
+            decide,
+            config,
+            interval_seconds=args.interval_seconds,
+            character_id=args.character_id,
+        )
 
     return 1
 

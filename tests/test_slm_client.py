@@ -1,0 +1,182 @@
+import io
+import json
+import os
+import unittest
+import urllib.error
+from pathlib import Path
+from unittest import mock
+
+from icarus.config import IcarusConfig
+from icarus.slm_client import OpenAICompatibleSLMClient
+
+
+class _FakeHTTPResponse:
+    def __init__(self, body: str, status: int = 200) -> None:
+        self._body = body.encode("utf-8")
+        self.status = status
+
+    def read(self) -> bytes:
+        return self._body
+
+    def __enter__(self) -> "_FakeHTTPResponse":
+        return self
+
+    def __exit__(self, exc_type, exc, tb) -> None:
+        return None
+
+
+class TestIcarusConfig(unittest.TestCase):
+    def test_reads_environment_overrides(self):
+        env = {
+            "SIMULACRA_PATH": "/tmp/custom-simulacra",
+            "ICARUS_SLM_BASE_URL": "http://127.0.0.1:9999/v1",
+            "ICARUS_SLM_MODEL": "icarus-test-3b",
+            "ICARUS_SLM_API_KEY": "secret-key",
+            "ICARUS_TEMPERATURE": "0.5",
+            "ICARUS_MAX_TOKENS": "512",
+            "ICARUS_TIMEOUT_SECONDS": "30",
+            "ICARUS_COMPACT_REQUEST": "0",
+            "ICARUS_SPLIT_CACHE": "1",
+            "ICARUS_USE_GRAMMAR": "1",
+            "ICARUS_MAX_RETRIES": "4",
+        }
+        with mock.patch.dict(os.environ, env, clear=True):
+            cfg = IcarusConfig()
+        self.assertEqual(cfg.simulacra_path, Path("/tmp/custom-simulacra").resolve())
+        self.assertEqual(cfg.slm_base_url, "http://127.0.0.1:9999/v1")
+        self.assertEqual(cfg.slm_model, "icarus-test-3b")
+        self.assertEqual(cfg.slm_api_key, "secret-key")
+        self.assertEqual(cfg.temperature, 0.5)
+        self.assertEqual(cfg.max_tokens, 512)
+        self.assertEqual(cfg.timeout_seconds, 30.0)
+        self.assertFalse(cfg.compact_request)
+        self.assertTrue(cfg.split_cache)
+        self.assertTrue(cfg.use_grammar)
+        self.assertEqual(cfg.max_retries, 4)
+
+
+class TestSLMClient(unittest.TestCase):
+    def test_chat_completion_sends_grammar_cache_prompt_and_auth(self):
+        captured = {}
+
+        def fake_urlopen(req, timeout=None):
+            captured["url"] = req.full_url
+            captured["headers"] = dict(req.header_items())
+            captured["payload"] = json.loads(req.data.decode("utf-8"))
+            captured["timeout"] = timeout
+            return _FakeHTTPResponse(
+                json.dumps({"choices": [{"message": {"content": '{"id":"evt_1"}'}}]})
+            )
+
+        client = OpenAICompatibleSLMClient(
+            "http://127.0.0.1:8080/v1/",
+            "icarus-3b",
+            api_key="tok123",
+            timeout_seconds=45.0,
+            retry_backoff_seconds=0.0,
+        )
+        with mock.patch("urllib.request.urlopen", side_effect=fake_urlopen):
+            out = client.chat_completion(
+                [{"role": "user", "content": "hi"}],
+                temperature=0.4,
+                max_tokens=256,
+                grammar="root ::= \"ok\"",
+                cache_prompt=True,
+            )
+
+        self.assertEqual(out, '{"id":"evt_1"}')
+        self.assertEqual(captured["url"], "http://127.0.0.1:8080/v1/chat/completions")
+        self.assertEqual(captured["headers"]["Authorization"], "Bearer tok123")
+        self.assertEqual(captured["payload"]["grammar"], 'root ::= "ok"')
+        self.assertTrue(captured["payload"]["cache_prompt"])
+        self.assertEqual(captured["timeout"], 45.0)
+
+    def test_retries_transient_http_503_and_succeeds(self):
+        attempts = {"count": 0}
+
+        def fake_urlopen(req, timeout=None):
+            attempts["count"] += 1
+            if attempts["count"] == 1:
+                raise urllib.error.HTTPError(
+                    req.full_url, 503, "Service Unavailable", {}, io.BytesIO(b"loading model")
+                )
+            return _FakeHTTPResponse(
+                json.dumps({"choices": [{"message": {"content": '{"id":"evt_2"}'}}]})
+            )
+
+        client = OpenAICompatibleSLMClient(
+            "http://127.0.0.1:8080/v1",
+            "icarus-3b",
+            http_retries=2,
+            retry_backoff_seconds=0.0,
+        )
+        with mock.patch("urllib.request.urlopen", side_effect=fake_urlopen):
+            out = client.chat_completion([{"role": "user", "content": "hi"}])
+
+        self.assertEqual(out, '{"id":"evt_2"}')
+        self.assertEqual(attempts["count"], 2)
+
+    def test_does_not_retry_http_400(self):
+        attempts = {"count": 0}
+
+        def fake_urlopen(req, timeout=None):
+            attempts["count"] += 1
+            raise urllib.error.HTTPError(
+                req.full_url, 400, "Bad Request", {}, io.BytesIO(b"bad payload")
+            )
+
+        client = OpenAICompatibleSLMClient(
+            "http://127.0.0.1:8080/v1",
+            "icarus-3b",
+            http_retries=2,
+            retry_backoff_seconds=0.0,
+        )
+        with mock.patch("urllib.request.urlopen", side_effect=fake_urlopen):
+            with self.assertRaises(RuntimeError) as ctx:
+                client.chat_completion([{"role": "user", "content": "hi"}])
+
+        self.assertIn("SLM HTTP 400", str(ctx.exception))
+        self.assertEqual(attempts["count"], 1)
+
+    def test_raises_on_invalid_json_or_missing_choices(self):
+        client = OpenAICompatibleSLMClient(
+            "http://127.0.0.1:8080/v1",
+            "icarus-3b",
+            http_retries=0,
+            retry_backoff_seconds=0.0,
+        )
+        with mock.patch("urllib.request.urlopen", return_value=_FakeHTTPResponse("not-json")):
+            with self.assertRaises(RuntimeError) as ctx:
+                client.chat_completion([{"role": "user", "content": "hi"}])
+        self.assertIn("invalid JSON", str(ctx.exception))
+
+        with mock.patch("urllib.request.urlopen", return_value=_FakeHTTPResponse('{"choices": []}')):
+            with self.assertRaises(RuntimeError) as ctx2:
+                client.chat_completion([{"role": "user", "content": "hi"}])
+        self.assertIn("no choices", str(ctx2.exception))
+
+    def test_health_check_falls_back_from_health_to_models(self):
+        seen_urls = []
+
+        def fake_urlopen(req, timeout=None):
+            seen_urls.append(req.full_url)
+            if req.full_url.endswith("/health"):
+                raise urllib.error.HTTPError(req.full_url, 404, "Not Found", {}, io.BytesIO(b""))
+            return _FakeHTTPResponse('{"data": []}', status=200)
+
+        client = OpenAICompatibleSLMClient("http://127.0.0.1:1234/v1", "icarus-3b")
+        with mock.patch("urllib.request.urlopen", side_effect=fake_urlopen):
+            self.assertTrue(client.health_check())
+        self.assertEqual(
+            seen_urls,
+            ["http://127.0.0.1:1234/health", "http://127.0.0.1:1234/v1/models"],
+        )
+
+    def test_health_check_returns_false_when_unreachable(self):
+        client = OpenAICompatibleSLMClient("http://127.0.0.1:1234/v1", "icarus-3b")
+        with mock.patch("urllib.request.urlopen", side_effect=urllib.error.URLError("refused")):
+            self.assertFalse(client.health_check())
+
+
+if __name__ == "__main__":
+    unittest.main()
