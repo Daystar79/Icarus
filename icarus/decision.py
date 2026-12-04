@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import copy
+from datetime import datetime, timezone
 import json
 import re
 from typing import Any, Dict, List, Optional, Tuple
@@ -11,7 +12,12 @@ SYSTEM_PROMPT_COMPACT = (
     "You are the Simulacra cognitive decision engine inside the Golem loop. "
     "Read identity_anchor, body, emotions, maintenance_needs, scene_time, and recent context. "
     "Never invent physiological numbers. Output a single valid golem_loop.resolve() JSON object "
-    "matching event.id (with optional leading [THINK]...[/THINK] reasoning)."
+    "(with optional leading [THINK]...[/THINK] reasoning) containing: "
+    'required "id" matching event.id; "action" (brief physical beat); '
+    '"reply" (in-character dialogue/prose, required for incoming events); '
+    'and optional "appraisal" (0..100 for interest/attraction/disgust/unease/uncertainty), '
+    '"outcome", "experience", "activity", "goal_events", "motivation_events", "plans", '
+    '"learning", "remember", "dialect", "dream", "notebook".'
 )
 
 SYSTEM_PROMPT_FULL = (
@@ -20,7 +26,12 @@ SYSTEM_PROMPT_FULL = (
     "Use body, emotions, tick.psychosomatic_snapshot, and maintenance_needs as ground truth—never invent bodily numbers. "
     "Keep host_notes and recalled_memories private unless this character has reason to disclose them. "
     "Obey behavior_guidance, goal_guidance, and reply_guidance. Output a single valid golem_loop.resolve() JSON object "
-    "matching event.id (with optional leading [THINK]...[/THINK] reasoning)."
+    "(with optional leading [THINK]...[/THINK] reasoning) containing: "
+    'required "id" matching event.id; "action" (brief physical beat); '
+    '"reply" (in-character dialogue/prose, required for incoming events); '
+    'and optional "appraisal" (0..100 for interest/attraction/disgust/unease/uncertainty), '
+    '"outcome", "experience", "activity", "goal_events", "motivation_events", "plans", '
+    '"learning", "remember", "dialect", "dream", "notebook".'
 )
 
 STATIC_GUIDANCE_KEYS = (
@@ -510,29 +521,138 @@ def parse_decision(
                 issues.append("Supply appraisal once, not in both top-level and experience")
 
     goal_events = obj.get("goal_events")
-    if goal_events is not None and not isinstance(goal_events, dict):
-        issues.append("goal_events must be an object keyed by goal ID")
+    if goal_events is not None:
+        if not isinstance(goal_events, dict):
+            issues.append("goal_events must be an object keyed by goal ID")
+        else:
+            valid_goal_fields = {"objective", "motivation", "horizon", "progress", "status", "commitment"}
+            valid_goal_keys = valid_goal_fields | {"evidence", "choice"}
+            valid_goal_statuses = {"active", "blocked", "dormant", "completed", "abandoned"}
+            valid_goal_choices = {"pursued", "passed", "prevented"}
+            for gid, change in goal_events.items():
+                if not isinstance(gid, str) or not gid.strip() or not isinstance(change, dict):
+                    issues.append("each goal_events entry must map a non-empty goal ID to an object")
+                    continue
+                if set(change.keys()) - valid_goal_keys:
+                    issues.append(
+                        f"goal_events.{gid} has unknown keys (allowed: choice, commitment, evidence, horizon, motivation, objective, progress, status)"
+                    )
+                if not isinstance(change.get("evidence"), str) or not change["evidence"].strip():
+                    issues.append(f"goal_events.{gid} requires a non-empty 'evidence' string")
+                if not any(k in change for k in valid_goal_fields) and "choice" not in change:
+                    issues.append(
+                        f"goal_events.{gid} requires 'choice' or a goal amendment (objective, motivation, horizon, progress, status, commitment)"
+                    )
+                if "status" in change and change["status"] not in valid_goal_statuses:
+                    issues.append(f"goal_events.{gid}.status is invalid")
+                if "choice" in change and change["choice"] not in valid_goal_choices:
+                    issues.append(f"goal_events.{gid}.choice must be pursued, passed, or prevented")
+                if any(not isinstance(v, str) or not v.strip() for v in change.values()):
+                    issues.append(f"goal_events.{gid} values must all be non-empty strings")
 
     motivation_events = obj.get("motivation_events")
-    if motivation_events is not None and not isinstance(motivation_events, dict):
-        issues.append("motivation_events must be an object keyed by motivation ID")
+    if motivation_events is not None:
+        if not isinstance(motivation_events, dict):
+            issues.append("motivation_events must be an object keyed by motivation ID")
+        else:
+            valid_mot_fields = {"reason", "strength", "status"}
+            valid_mot_keys = valid_mot_fields | {"evidence"}
+            valid_mot_statuses = {"active", "dormant", "abandoned"}
+            known_motivations: Optional[Dict[str, Any]] = None
+            if isinstance(request_payload, dict):
+                for container in (
+                    request_payload,
+                    request_payload.get("static_prefix"),
+                    request_payload.get("dynamic_turn"),
+                ):
+                    if isinstance(container, dict) and isinstance(container.get("motivations"), dict):
+                        known_motivations = container["motivations"]
+                        break
+            for mid, change in motivation_events.items():
+                if not isinstance(mid, str) or not mid.strip() or not isinstance(change, dict):
+                    issues.append("each motivation_events entry must map a non-empty ID to an object")
+                    continue
+                if set(change.keys()) - valid_mot_keys:
+                    issues.append(
+                        f"motivation_events.{mid} has unknown keys (allowed: evidence, reason, strength, status)"
+                    )
+                if not isinstance(change.get("evidence"), str) or not change["evidence"].strip():
+                    issues.append(f"motivation_events.{mid} requires a non-empty 'evidence' string")
+                present_fields = {k for k in valid_mot_fields if k in change}
+                if not present_fields:
+                    issues.append(
+                        f"motivation_events.{mid} requires at least one change field (reason, strength, or status)"
+                    )
+                if known_motivations is not None and mid not in known_motivations and "reason" not in present_fields:
+                    issues.append(
+                        f"motivation_events.{mid} is a new motivation and requires a non-empty 'reason' string"
+                    )
+                if "reason" in change and (not isinstance(change["reason"], str) or not change["reason"].strip()):
+                    issues.append(f"motivation_events.{mid}.reason must be a non-empty string")
+                if "strength" in change and (type(change["strength"]) is not int or not 0 <= change["strength"] <= 100):
+                    issues.append(f"motivation_events.{mid}.strength must be an integer 0..100")
+                if "status" in change and change["status"] not in valid_mot_statuses:
+                    issues.append(f"motivation_events.{mid}.status is invalid")
 
+    if "plans" in obj and obj["plans"] is None:
+        obj.pop("plans")
     plans = obj.get("plans")
     if plans is not None:
         if not isinstance(plans, list) or any(not isinstance(plan, dict) for plan in plans):
             issues.append("plans must be an array of objects")
+        else:
+            def _parse_iso(ts: str) -> Optional[datetime]:
+                try:
+                    dt = datetime.fromisoformat(ts.strip().replace("Z", "+00:00"))
+                    return dt if dt.tzinfo is not None else dt.replace(tzinfo=timezone.utc)
+                except ValueError:
+                    return None
 
+            req_at_raw: Optional[str] = None
+            if isinstance(request_payload, dict):
+                for container in (request_payload, request_payload.get("dynamic_turn")):
+                    if isinstance(container, dict) and isinstance(container.get("at"), str):
+                        req_at_raw = container["at"]
+                        break
+            req_at_dt = _parse_iso(req_at_raw) if req_at_raw else None
+
+            for idx, plan in enumerate(plans):
+                pid = plan.get("id")
+                if not isinstance(pid, str) or not pid.strip() or pid.startswith("idle:"):
+                    issues.append(
+                        f"plans[{idx}].id must be a non-empty string not starting with 'idle:' (or omit 'plans')"
+                    )
+                pat = plan.get("at")
+                if not isinstance(pat, str) or not pat.strip():
+                    issues.append(
+                        f"plans[{idx}].at must be a non-empty ISO timestamp string (or omit 'plans')"
+                    )
+                else:
+                    plan_dt = _parse_iso(pat)
+                    if plan_dt is None:
+                        issues.append(
+                            f"plans[{idx}].at must be a valid ISO-8601 timestamp (or omit 'plans')"
+                        )
+                    elif req_at_dt is not None and plan_dt < req_at_dt:
+                        issues.append(
+                            f"plans[{idx}].at ({pat}) cannot be earlier than current time {req_at_raw} (or omit 'plans')"
+                        )
+                if "context" in plan and not isinstance(plan["context"], str):
+                    issues.append(f"plans[{idx}].context must be a string")
+
+    if "learning" in obj and (obj["learning"] is None or obj["learning"] == {}):
+        obj.pop("learning")
     learning = obj.get("learning")
     if learning is not None:
         if not isinstance(learning, dict):
-            issues.append("learning must be an object")
+            issues.append("learning must be an object (or omit 'learning' if nothing new was learned)")
         else:
             topic = learning.get("topic")
             if not isinstance(topic, str) or not topic.strip():
-                issues.append("learning.topic must be a non-empty string")
+                issues.append("learning.topic must be a non-empty string (or omit 'learning')")
             observation = learning.get("observation")
             if not isinstance(observation, str) or not observation.strip():
-                issues.append("learning.observation must be a non-empty string")
+                issues.append("learning.observation must be a non-empty string (or omit 'learning')")
             sources = learning.get("sources")
             if sources is not None:
                 if not isinstance(sources, list) or any(not isinstance(s, str) for s in sources):

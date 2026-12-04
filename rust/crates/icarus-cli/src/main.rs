@@ -32,7 +32,7 @@ fn print_usage() {
         "  icarus-cli bundle-check <characters_dir> <character_id> [--model <gguf>] [--lora <gguf>] [--json]"
     );
     eprintln!(
-        "  icarus-cli parse-decision --event-id <id> [--character-id <cid>] [--no-jargon-check] [--raw <text> | --file <path>]"
+        "  icarus-cli parse-decision --event-id <id> [--character-id <cid>] [--request-file <path>] [--require-reply] [--no-jargon-check] [--raw <text> | --file <path>]"
     );
 }
 
@@ -136,6 +136,8 @@ fn cmd_parse_decision(args: &[String]) -> ExitCode {
     let mut character_id: Option<String> = None;
     let mut raw_input: Option<String> = None;
     let mut file_path: Option<String> = None;
+    let mut request_path: Option<String> = None;
+    let mut require_reply = false;
     let mut check_jargon = true;
 
     let mut i = 0;
@@ -156,6 +158,14 @@ fn cmd_parse_decision(args: &[String]) -> ExitCode {
             "--file" if i + 1 < args.len() => {
                 file_path = Some(args[i + 1].clone());
                 i += 2;
+            }
+            "--request-file" if i + 1 < args.len() => {
+                request_path = Some(args[i + 1].clone());
+                i += 2;
+            }
+            "--require-reply" => {
+                require_reply = true;
+                i += 1;
             }
             "--no-jargon-check" => {
                 check_jargon = false;
@@ -197,6 +207,21 @@ fn cmd_parse_decision(args: &[String]) -> ExitCode {
     let mut opts = ParseDecisionOptions::new(&expected_event_id);
     opts.character_id = character_id.as_deref();
     opts.check_jargon = check_jargon;
+    opts.require_reply = require_reply;
+    let request_value = if let Some(path) = request_path {
+        match fs::read_to_string(&path)
+            .and_then(|content| serde_json::from_str(&content).map_err(io::Error::other))
+        {
+            Ok(value) => Some(value),
+            Err(err) => {
+                eprintln!("Error reading pending request {path}: {err}");
+                return ExitCode::from(1);
+            }
+        }
+    } else {
+        None
+    };
+    opts.request_payload = request_value.as_ref();
 
     let outcome = parse_decision(&raw, &opts);
     println!(

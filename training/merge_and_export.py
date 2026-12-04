@@ -12,7 +12,7 @@ import subprocess
 import sys
 from pathlib import Path
 import torch
-from transformers import AutoTokenizer, AutoModelForImageTextToText
+from transformers import AutoConfig, AutoTokenizer, AutoModelForCausalLM, AutoModelForImageTextToText
 from peft import PeftModel
 
 os.environ.setdefault("HSA_OVERRIDE_GFX_VERSION", "10.3.0")
@@ -22,17 +22,31 @@ def run_cmd(cmd, cwd=None):
     res = subprocess.run(cmd, shell=isinstance(cmd, str), cwd=cwd, check=True)
     return res
 
+def load_base_model_cpu(model_path: str):
+    """Loads CausalLM (Qwen3, Llama, etc.) or VLM text-backbone (Ministral 3) on CPU for clean merging."""
+    cfg = AutoConfig.from_pretrained(model_path)
+    archs = " ".join(getattr(cfg, "architectures", None) or []).lower()
+    is_vlm = any(tok in archs for tok in ("conditionalgeneration", "imagetext", "mistral3"))
+    loader = AutoModelForImageTextToText if is_vlm else AutoModelForCausalLM
+    print(f"  Model loader: {loader.__name__} (architectures={getattr(cfg, 'architectures', None)})")
+    return loader.from_pretrained(
+        model_path,
+        dtype=torch.bfloat16,
+        device_map="cpu",  # Use system RAM (32GB) for clean weight merging
+    )
+
+
 def main():
-    parser = argparse.ArgumentParser(description="Merge LoRA and Export Ministral 3 3B to GGUF")
-    parser.add_argument("--base-model", type=str, default="mistralai/Ministral-3-3B-Base-2512",
+    parser = argparse.ArgumentParser(description="Merge LoRA and Export Icarus SLM (Qwen3-4B / Ministral-3-3B) to GGUF")
+    parser.add_argument("--base-model", type=str, default="huihui-ai/Huihui-Qwen3-4B-Instruct-2507-abliterated",
                         help="Path or Hugging Face ID of base model")
-    parser.add_argument("--adapter-dir", type=Path, default=Path("checkpoints/ministral-3b-cognitive-lora"),
+    parser.add_argument("--adapter-dir", type=Path, default=Path("checkpoints/qwen3-4b-icarus-lora"),
                         help="Path to trained LoRA adapter directory")
-    parser.add_argument("--merged-dir", type=Path, default=Path("merged_model/Ministral-3-3B-Cognitive"),
+    parser.add_argument("--merged-dir", type=Path, default=Path("merged_model/Qwen3-4B-Icarus"),
                         help="Path where merged Hugging Face safetensors should be saved")
-    parser.add_argument("--output-gguf-f16", type=Path, default=Path("ministral-3-3b-cognitive-f16.gguf"),
+    parser.add_argument("--output-gguf-f16", type=Path, default=Path("icarus-qwen3-4b-f16.gguf"),
                         help="Path for unquantized GGUF output")
-    parser.add_argument("--output-gguf-q4", type=Path, default=Path("ministral-3-3b-cognitive-q4_k_m.gguf"),
+    parser.add_argument("--output-gguf-q4", type=Path, default=Path("icarus-qwen3-4b-q4_k_m.gguf"),
                         help="Path for quantized Q4_K_M GGUF output")
     parser.add_argument("--quant-type", type=str, default="Q4_K_M", help="Quantization type (Q4_K_M, Q8_0, etc.)")
     parser.add_argument("--llama-cpp-dir", type=Path,
@@ -57,11 +71,7 @@ def main():
 
     # 1. Load Base Model and Adapter
     print("\n[1/4] Loading base model and attaching LoRA adapter...")
-    base_model = AutoModelForImageTextToText.from_pretrained(
-        args.base_model,
-        dtype=torch.bfloat16,
-        device_map="cpu",  # Use system RAM (32GB) for clean weight merging
-    )
+    base_model = load_base_model_cpu(args.base_model)
     tokenizer = AutoTokenizer.from_pretrained(args.adapter_dir)
 
     print("  Merging adapter weights into base model...")
@@ -138,11 +148,11 @@ def main():
         for f in reader.fields.values():
             if f.name == "tokenizer.chat_template":
                 embedded = bytes(f.parts[f.data[0]]).decode("utf-8", errors="replace")
-        expected = (Path(__file__).resolve().parent / "chat_template.jinja").read_text(encoding="utf-8")
-        if embedded is not None and embedded.strip() != expected.strip():
-            print("[WARN] Embedded chat template differs from training/chat_template.jinja")
+        expected = getattr(tokenizer, "chat_template", None)
+        if embedded is not None and expected and embedded.strip() != expected.strip():
+            print("[WARN] Embedded chat template differs from adapter tokenizer.chat_template")
         elif embedded is not None:
-            print("  OK: GGUF metadata embeds chat_template.jinja verbatim")
+            print("  OK: GGUF metadata embeds tokenizer.chat_template verbatim")
         else:
             print("[WARN] No tokenizer.chat_template found in GGUF metadata")
     except Exception as e:

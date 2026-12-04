@@ -239,6 +239,48 @@ class TestDecisionParsing(unittest.TestCase):
         self.assertTrue(any("goal_events must be an object" in i for i in issues_bad))
         self.assertTrue(any("motivation_events must be an object" in i for i in issues_bad))
 
+        evidence_only = (
+            '{"id":"evt_15","goal_events":{"keep_watch":{"evidence":"stayed awake"}},'
+            '"motivation_events":{"duty":{"evidence":"held the line"}}}'
+        )
+        d_ev, _, i_ev = parse_decision(evidence_only, expected_event_id="evt_15")
+        self.assertIsNone(d_ev)
+        self.assertTrue(any("requires 'choice' or a goal amendment" in i for i in i_ev))
+        self.assertTrue(any("requires at least one change field" in i for i in i_ev))
+
+        new_mot_no_reason = '{"id":"evt_15","motivation_events":{"brand_new":{"strength":60,"evidence":"felt it"}}}'
+        payload_with_mots = {"motivations": {"duty": {"reason": "oath", "strength": 70}}}
+        d_new, _, i_new = parse_decision(
+            new_mot_no_reason, expected_event_id="evt_15", request_payload=payload_with_mots
+        )
+        self.assertIsNone(d_new)
+        self.assertTrue(any("new motivation and requires a non-empty 'reason'" in i for i in i_new))
+
+        empty_reason = '{"id":"evt_15","motivation_events":{"duty":{"reason":"   ","evidence":"felt it"}}}'
+        d_empty, _, i_empty = parse_decision(empty_reason, expected_event_id="evt_15")
+        self.assertIsNone(d_empty)
+        self.assertTrue(any("reason must be a non-empty string" in i for i in i_empty))
+
+        bad_plan = '{"id":"evt_15","plans":[{"context":"eat dinner"}]}'
+        d_plan, _, i_plan = parse_decision(bad_plan, expected_event_id="evt_15")
+        self.assertIsNone(d_plan)
+        self.assertTrue(any("plans[0].id" in i for i in i_plan))
+        self.assertTrue(any("plans[0].at" in i for i in i_plan))
+
+        past_plan = '{"id":"evt_15","plans":[{"id":"plan_1","at":"2024-01-01T00:00:00Z","context":"dinner"}]}'
+        d_past, _, i_past = parse_decision(
+            past_plan,
+            expected_event_id="evt_15",
+            request_payload={"dynamic_turn": {"at": "2026-12-01T03:30:00+00:00"}},
+        )
+        self.assertIsNone(d_past)
+        self.assertTrue(any("cannot be earlier than current time" in i for i in i_past))
+
+        empty_learning = '{"id":"evt_15","reply":"All quiet.","learning":{}}'
+        d_learn, _, i_learn = parse_decision(empty_learning, expected_event_id="evt_15")
+        self.assertEqual(i_learn, [])
+        self.assertNotIn("learning", d_learn)
+
     def test_character_consistency_guard_mirrors_golem_loop(self):
         reactive_payload = {
             "static_prefix": {"identity_anchor": {"name": "Talia"}},

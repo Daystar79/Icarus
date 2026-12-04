@@ -121,6 +121,12 @@ pub struct ParseDecisionOptions<'a> {
     pub character_id: Option<&'a str>,
     pub identity_anchor: Option<&'a Value>,
     pub check_jargon: bool,
+    /// Live pending Golem request, used for consistency checks when supplied.
+    pub request_payload: Option<&'a Value>,
+    /// Recent rendered replies used to detect repeated phrasing.
+    pub recent_replies: Option<&'a [String]>,
+    /// Require dialogue for incoming events.
+    pub require_reply: bool,
 }
 
 impl<'a> ParseDecisionOptions<'a> {
@@ -130,6 +136,9 @@ impl<'a> ParseDecisionOptions<'a> {
             character_id: None,
             identity_anchor: None,
             check_jargon: true,
+            request_payload: None,
+            recent_replies: None,
+            require_reply: false,
         }
     }
 }
@@ -371,13 +380,114 @@ pub fn parse_decision(raw_text: &str, opts: &ParseDecisionOptions<'_>) -> Decisi
     }
 
     if let Some(goal_events_val) = obj.get("goal_events") {
-        if !goal_events_val.is_object() {
+        let valid_keys = [
+            "objective",
+            "motivation",
+            "horizon",
+            "progress",
+            "status",
+            "commitment",
+            "evidence",
+            "choice",
+        ];
+        let statuses = ["active", "blocked", "dormant", "completed", "abandoned"];
+        let choices = ["pursued", "passed", "prevented"];
+        if let Some(events) = goal_events_val.as_object() {
+            for (id, change) in events {
+                if id.trim().is_empty() || !change.is_object() {
+                    issues.push(
+                        "each goal_events entry must map a non-empty goal ID to an object"
+                            .to_string(),
+                    );
+                    continue;
+                }
+                let change = change.as_object().unwrap();
+                if change.keys().any(|k| !valid_keys.contains(&k.as_str())) {
+                    issues.push(format!("goal_events.{id} has unknown keys"));
+                }
+                if !change
+                    .get("evidence")
+                    .and_then(Value::as_str)
+                    .is_some_and(|s| !s.trim().is_empty())
+                {
+                    issues.push(format!(
+                        "goal_events.{id} requires a non-empty 'evidence' string"
+                    ));
+                }
+                if change
+                    .get("status")
+                    .is_some_and(|v| !v.as_str().is_some_and(|s| statuses.contains(&s)))
+                {
+                    issues.push(format!("goal_events.{id}.status is invalid"));
+                }
+                if change
+                    .get("choice")
+                    .is_some_and(|v| !v.as_str().is_some_and(|s| choices.contains(&s)))
+                {
+                    issues.push(format!(
+                        "goal_events.{id}.choice must be pursued, passed, or prevented"
+                    ));
+                }
+                if change
+                    .values()
+                    .any(|v| !v.as_str().is_some_and(|s| !s.trim().is_empty()))
+                {
+                    issues.push(format!(
+                        "goal_events.{id} values must all be non-empty strings"
+                    ));
+                }
+            }
+        } else {
             issues.push("goal_events must be an object keyed by goal ID".to_string());
         }
     }
 
     if let Some(motivation_events_val) = obj.get("motivation_events") {
-        if !motivation_events_val.is_object() {
+        if let Some(events) = motivation_events_val.as_object() {
+            let keys = ["reason", "strength", "status", "evidence"];
+            let statuses = ["active", "dormant", "abandoned"];
+            for (id, change) in events {
+                let Some(change) = change.as_object() else {
+                    issues.push(
+                        "each motivation_events entry must map a non-empty ID to an object"
+                            .to_string(),
+                    );
+                    continue;
+                };
+                if id.trim().is_empty() {
+                    issues.push(
+                        "each motivation_events entry must map a non-empty ID to an object"
+                            .to_string(),
+                    );
+                }
+                if change.keys().any(|k| !keys.contains(&k.as_str())) {
+                    issues.push(format!("motivation_events.{id} has unknown keys"));
+                }
+                if !change
+                    .get("evidence")
+                    .and_then(Value::as_str)
+                    .is_some_and(|s| !s.trim().is_empty())
+                {
+                    issues.push(format!(
+                        "motivation_events.{id} requires a non-empty 'evidence' string"
+                    ));
+                }
+                if change
+                    .get("strength")
+                    .is_some_and(|v| v.as_i64().is_none_or(|n| !(0..=100).contains(&n)))
+                {
+                    issues.push(format!(
+                        "motivation_events.{id}.strength must be an integer 0..100"
+                    ));
+                }
+                if change
+                    .get("status")
+                    .is_some_and(|v| !v.as_str().is_some_and(|s| statuses.contains(&s)))
+                {
+                    issues.push(format!("motivation_events.{id}.status is invalid"));
+                }
+            }
+        } else {
             issues.push("motivation_events must be an object keyed by motivation ID".to_string());
         }
     }
@@ -421,6 +531,59 @@ pub fn parse_decision(raw_text: &str, opts: &ParseDecisionOptions<'_>) -> Decisi
         }
     }
 
+    if let Some(remember) = obj.get("remember") {
+        let items: Vec<&Value> = if remember.is_object() {
+            vec![remember]
+        } else if let Some(a) = remember.as_array() {
+            a.iter().collect()
+        } else {
+            vec![]
+        };
+        if items.is_empty() && !(remember.as_array().is_some_and(Vec::is_empty)) {
+            issues.push("remember must be a memory object or array of memory objects".to_string());
+        }
+        if remember
+            .as_array()
+            .is_some_and(|a| a.iter().any(|v| !v.is_object()))
+        {
+            issues.push("remember must be a memory object or array of memory objects".to_string());
+        }
+        for item in items {
+            if let Some(id) = item.get("id") {
+                if !id.as_str().is_some_and(|s| !s.trim().is_empty()) {
+                    issues.push("remember.id must be a non-empty string".to_string());
+                } else if id.as_str().unwrap().trim().starts_with("dream:") {
+                    issues
+                        .push("remember.id cannot start with reserved prefix 'dream:'".to_string());
+                }
+            }
+            if item.get("kind").is_some_and(|v| {
+                !v.as_str()
+                    .is_some_and(|s| ["detailed", "footnote", "dream"].contains(&s.trim()))
+            }) {
+                issues.push("remember.kind must be detailed, footnote, or dream".to_string());
+            }
+            if !item
+                .get("summary")
+                .and_then(Value::as_str)
+                .is_some_and(|s| !s.trim().is_empty())
+            {
+                issues.push("remember.summary must be a non-empty string".to_string());
+            }
+            let cues = item.get("cues");
+            let has_cues = cues
+                .and_then(Value::as_str)
+                .is_some_and(|s| !s.trim().is_empty())
+                || cues.and_then(Value::as_array).is_some_and(|a| {
+                    a.iter()
+                        .any(|v| v.as_str().is_some_and(|s| !s.trim().is_empty()))
+                });
+            if !has_cues {
+                issues.push("remember.cues must include at least one recall cue".to_string());
+            }
+        }
+    }
+
     if let Some(reply) = obj.get("reply").and_then(Value::as_str) {
         if opts.check_jargon {
             issues.extend(check_reply_jargon(reply));
@@ -432,6 +595,26 @@ pub fn parse_decision(raw_text: &str, opts: &ParseDecisionOptions<'_>) -> Decisi
                 ));
             }
         }
+        if let Some(recent) = opts.recent_replies {
+            if repeated_reply_phrase(recent, reply).is_some() {
+                issues.push(
+                    "reply repeats a phrase from recent turns; vary your phrasing".to_string(),
+                );
+            }
+        }
+        if let Some(request) = opts.request_payload {
+            if let Some(reason) = consistency_violation(request, reply) {
+                issues.push(format!("reply violates character consistency ({reason})"));
+            }
+        }
+    }
+    if opts.require_reply
+        && !obj
+            .get("reply")
+            .and_then(Value::as_str)
+            .is_some_and(|s| !s.trim().is_empty())
+    {
+        issues.push("incoming event requires a non-empty reply string".to_string());
     }
 
     if let Some(cid) = opts.character_id {
@@ -513,4 +696,139 @@ fn tokenize_words(text: &str) -> Vec<String> {
         words.push(current);
     }
     words
+}
+
+fn repeated_reply_phrase(recent: &[String], reply: &str) -> Option<String> {
+    let words = tokenize_words(reply);
+    let phrases: HashSet<String> = words.windows(7).map(|w| w.join(" ")).collect();
+    for previous in recent {
+        let old = tokenize_words(previous);
+        for window in old.windows(7) {
+            let phrase = window.join(" ");
+            if phrases.contains(&phrase) {
+                return Some(phrase);
+            }
+        }
+    }
+    None
+}
+
+fn consistency_violation(request: &Value, reply: &str) -> Option<&'static str> {
+    let lowered = reply.to_lowercase();
+    const SYSTEM_TERMS: &[&str] = &[
+        "polyvagal",
+        "ventral_grounded",
+        "sympathetic_mobilized",
+        "dorsal_freeze",
+        "dissociated_tunnel",
+        "defensive_active",
+        "generative_active",
+        "bypassed_reactive",
+        "arbitrated",
+        "mask_fracture",
+        "mask_strain",
+        "cognitive_regime",
+        "autonomic_surge",
+        "internal_friction",
+        "salience",
+        "somatic_map",
+        "priority_arbitration",
+        "subconscious_visceral_truth",
+        "conscious_rationalization",
+        "sensory_tunneling",
+        "defense_posture",
+        "relational_momentum",
+        "psychosomatic",
+    ];
+    if SYSTEM_TERMS.iter().any(|term| lowered.contains(term)) {
+        return Some("off_page_matrix");
+    }
+    let source = request.get("dynamic_turn").unwrap_or(request);
+    let snap = source.pointer("/tick/psychosomatic_snapshot");
+    let body = snap
+        .and_then(|v| v.get("autonomic_state"))
+        .or_else(|| source.get("body"));
+    let stress = body
+        .and_then(|v| v.get("stress"))
+        .and_then(Value::as_f64)
+        .unwrap_or(0.0);
+    let arousal = body
+        .and_then(|v| v.get("arousal"))
+        .and_then(Value::as_f64)
+        .unwrap_or(0.0);
+    let reactive = body
+        .and_then(|v| v.get("cognitive_regime"))
+        .and_then(Value::as_str)
+        == Some("reactive")
+        || body
+            .and_then(|v| v.get("autonomic_surge"))
+            .and_then(Value::as_bool)
+            .unwrap_or(false)
+        || stress >= 40.0
+        || arousal >= 40.0;
+    if reactive
+        && [
+            "you're right",
+            "you are right",
+            "i was wrong",
+            "fair enough",
+            "i concede",
+            "you convinced me",
+            "i see your point",
+            "that makes sense",
+        ]
+        .iter()
+        .any(|p| lowered.contains(p))
+    {
+        return Some("reactive_anti_concession");
+    }
+    let affect = snap.and_then(|v| v.get("affective_state"));
+    let emotions = affect
+        .and_then(|v| v.get("emotions"))
+        .and_then(Value::as_object);
+    let dominant = emotions
+        .and_then(|m| {
+            m.iter()
+                .filter_map(|(k, v)| v.as_f64().map(|n| (k.as_str(), n)))
+                .max_by(|a, b| a.1.total_cmp(&b.1))
+        })
+        .or_else(|| {
+            affect.and_then(|v| {
+                Some((
+                    v.get("primary_emotion")?.as_str()?,
+                    v.get("emotional_intensity")?.as_f64()?,
+                ))
+            })
+        });
+    if let Some((emotion, intensity)) = dominant {
+        if intensity >= 70.0
+            && emotion == "joy"
+            && [
+                "i'm devastated",
+                "i am devastated",
+                "heartbroken",
+                "crushed",
+                "gutted",
+            ]
+            .iter()
+            .any(|p| lowered.contains(p))
+        {
+            return Some("emotion_contradiction");
+        }
+        if intensity >= 70.0
+            && emotion == "sadness"
+            && [
+                "i'm ecstatic",
+                "i am ecstatic",
+                "delighted",
+                "thrilled",
+                "overjoyed",
+            ]
+            .iter()
+            .any(|p| lowered.contains(p))
+        {
+            return Some("emotion_contradiction");
+        }
+    }
+    None
 }

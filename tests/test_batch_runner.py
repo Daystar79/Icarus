@@ -168,6 +168,51 @@ class TestBackoffAndResumability(unittest.TestCase):
             )
             self.assertEqual(res.status, "skipped")
 
+    def test_cli_provider_presets_and_dispatch(self):
+        args_c = batch_runner.parse_args(["--provider", "codex-cli"])
+        name, base, key, model, json_mode = batch_runner.resolve_provider_settings(args_c)
+        self.assertEqual(name, "codex-cli")
+        self.assertEqual(base, "cli://codex")
+        self.assertEqual(key, "cli")
+        self.assertFalse(json_mode)
+
+        args_g = batch_runner.parse_args(["--provider", "grok-cli"])
+        name_g, base_g, key_g, model_g, _ = batch_runner.resolve_provider_settings(args_g)
+        self.assertEqual(name_g, "grok-cli")
+        self.assertEqual(base_g, "cli://grok")
+        self.assertEqual(key_g, "cli")
+
+        args_v = batch_runner.parse_args(["--provider", "vibe-cli"])
+        name_v, base_v, key_v, model_v, _ = batch_runner.resolve_provider_settings(args_v)
+        self.assertEqual(name_v, "vibe-cli")
+        self.assertEqual(base_v, "cli://vibe")
+        self.assertEqual(key_v, "cli")
+
+        args_a = batch_runner.parse_args(["--provider", "agy-cli"])
+        name_a, base_a, key_a, model_a, _ = batch_runner.resolve_provider_settings(args_a)
+        self.assertEqual(name_a, "agy-cli")
+        self.assertEqual(base_a, "cli://agy")
+        self.assertEqual(key_a, "cli")
+
+        fake_proc = mock.Mock(returncode=0, stdout='{"id":"e_cli","action":"Nods.","reply":"Alright."}', stderr="")
+        with (
+            mock.patch.object(batch_runner, "_find_cli_binary", return_value="/usr/bin/grok"),
+            mock.patch.object(batch_runner.subprocess, "run", return_value=fake_proc) as m_run,
+        ):
+            out = batch_runner.call_teacher_with_backoff(
+                api_base="cli://grok",
+                api_key="cli",
+                model="grok-cli",
+                pending={"event": {"id": "e_cli"}},
+            )
+        self.assertEqual(out["id"], "e_cli")
+        self.assertEqual(out["reply"], "Alright.")
+        self.assertEqual(m_run.call_count, 1)
+
+    def test_start_at_defaults_to_current_utc(self):
+        args = batch_runner.parse_args([])
+        self.assertEqual(args.start_at, "")
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -440,9 +440,10 @@ def process_and_mix(
 
     sim_samples: List[Dict[str, Any]] = []
     seen_paths = set()
-    for d in [cognitive_dir, Path("training_data")]:
+    search_dirs = [cognitive_dir] if cognitive_dir.exists() else [Path("training_data")]
+    for d in search_dirs:
         if d.exists():
-            for p in sorted(d.glob("*.jsonl")):
+            for p in sorted(d.rglob("*.jsonl")):
                 p_resolved = p.resolve()
                 if p_resolved in seen_paths:
                     continue

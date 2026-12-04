@@ -1,0 +1,16 @@
+{"opener": "I brought two mugs of decent coffee and a box of warm cardamom buns. Tell me what you're actually working on before it gets cold.", "turns": 12, "turn_minutes": 4}
+{"opener": "You promised you'd back me in front of the committee and then you sat there like a statue. Don't give me a polite excuse—tell me why.", "world_stimulus": {"threat": 55, "stress": 50}, "turns": 12, "turn_minutes": 2}
+{"opener": "Sorry I vanished for three hours after what I said earlier. Are we still talking, or do you need the rest of the night to yourself?", "turns": 12, "turn_minutes": 45}
+{"opener": "You've been on your feet since dawn and you haven't eaten a real meal. Sit down—I'm making garlic noodles and you're not arguing.", "world_stimulus": {"hunger": 72, "fatigue": 60}, "turns": 12, "turn_minutes": 5}
+{"opener": "Look, I know you care about finishing the archive tonight, but the ferry leaves in twenty minutes. Are you coming with me or staying here?", "turns": 12, "turn_minutes": 3}
+{"opener": "Your laugh just gave you away—you already knew the lock was jammed before I tried the key, didn't you?", "turns": 12, "turn_minutes": 2}
+{"opener": "Everyone in this room wants you to sign the settlement and apologize. Just admit you overreacted so we can move on.", "world_stimulus": {"threat": 60, "sensory_load": 55}, "turns": 12, "turn_minutes": 2}
+{"opener": "Rain's hammering the skylights and the power just flickered out. Grab the spare lantern—if you're not too tired, stay by the table with me.", "turns": 12, "turn_minutes": 8}
+{"opener": "I heard you talking to Mara at the dock yesterday. You told me you didn't know her. Which version is true?", "host_notes": "You know Mara from a past mistake you swore never to drag this listener into.", "turns": 12, "turn_minutes": 2}
+{"opener": "I'm not asking you to fix it. I just had the worst week of my year and I don't want to sit in a quiet apartment alone.", "turns": 12, "turn_minutes": 6}
+{"opener": "Wake up—your alarm went off twice and the kettle's already boiled dry. Rough dream, or just too little sleep?", "world_stimulus": {"sleep_debt": 68, "fatigue": 65}, "turns": 12, "turn_minutes": 5}
+{"opener": "You used to swear you'd never take another contract from the harbor authority. What changed your mind?", "turns": 12, "turn_minutes": 4}
+{"opener": "Hold still—let me check that cut on your knuckles before you get grease in it. How did you even manage that?", "world_stimulus": {"pain": 45, "exertion": 35}, "turns": 12, "turn_minutes": 3}
+{"opener": "I found the brass compass you thought you lost in Lisbon. It was tucked behind the bookshelf the whole time.", "host_notes": "That compass belonged to your estranged sibling; you haven't told this person why it matters.", "turns": 12, "turn_minutes": 4}
+{"opener": "You're pacing again. Whatever the courier just handed you, put it on the desk and breathe before you say something you can't take back.", "world_stimulus": {"stress": 62, "threat": 40}, "turns": 12, "turn_minutes": 2}
+{"opener": "Three days since our last message and all you send is a photo of an empty bench? Come on—tell me what's actually going on in your head.", "turns": 12, "turn_minutes": 60}

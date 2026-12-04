@@ -16,6 +16,7 @@ from datasets import load_dataset
 from transformers import (
     AutoConfig,
     AutoTokenizer,
+    AutoModelForCausalLM,
     AutoModelForImageTextToText,
     TrainingArguments,
     Trainer,
@@ -60,6 +61,20 @@ def truncate_middle_out(input_ids, labels, max_seq_length, head=512):
     head = min(head, max_seq_length // 2)
     return input_ids[:head] + input_ids[-(max_seq_length - head):], \
            labels[:head] + labels[-(max_seq_length - head):]
+
+def load_base_model(model_path: str):
+    """Loads CausalLM models (Qwen3, Llama, etc.) or VLM text-backbones (Ministral 3)."""
+    cfg = AutoConfig.from_pretrained(model_path)
+    archs = " ".join(getattr(cfg, "architectures", None) or []).lower()
+    is_vlm = any(tok in archs for tok in ("conditionalgeneration", "imagetext", "mistral3"))
+    loader = AutoModelForImageTextToText if is_vlm else AutoModelForCausalLM
+    print(f"  Model loader: {loader.__name__} (architectures={getattr(cfg, 'architectures', None)})")
+    return loader.from_pretrained(
+        model_path,
+        dtype=torch.bfloat16,
+        device_map="auto",
+    )
+
 
 def format_and_tokenize(sample, tokenizer, max_seq_length=2048):
     """
@@ -154,12 +169,12 @@ def verify_tokenization(raw_dataset, tokenized_dataset, tokenizer, n_show=3):
     print(f"  Mask verification passed for all samples; {total_unmasked} assistant tokens unmasked in total.")
 
 def main():
-    parser = argparse.ArgumentParser(description="LoRA Fine-tuning for Ministral 3 3B on ROCm")
-    parser.add_argument("--model-path", type=str, default="mistralai/Ministral-3-3B-Base-2512",
-                        help="Hugging Face repo id or local path to Ministral base model")
+    parser = argparse.ArgumentParser(description="LoRA Fine-tuning for Icarus SLMs (Qwen3-4B / Ministral-3-3B) on ROCm")
+    parser.add_argument("--model-path", type=str, default="huihui-ai/Huihui-Qwen3-4B-Instruct-2507-abliterated",
+                        help="Hugging Face repo id or local path to base model")
     parser.add_argument("--data-dir", type=Path, default=Path("data/processed"),
                         help="Directory containing train.jsonl and val.jsonl")
-    parser.add_argument("--output-dir", type=str, default="checkpoints/ministral-3b-cognitive-lora",
+    parser.add_argument("--output-dir", type=str, default="checkpoints/qwen3-4b-icarus-lora",
                         help="Output directory for LoRA adapters")
     parser.add_argument("--epochs", type=int, default=3, help="Training epochs")
     # Batch 1 x grad-accum 16 keeps the effective batch at 16 while halving the
@@ -170,14 +185,15 @@ def main():
     parser.add_argument("--lora-r", type=int, default=16, help="LoRA rank")
     parser.add_argument("--lora-alpha", type=int, default=32, help="LoRA alpha")
     # 2048 fits the 16 GB RX 6800 XT with batch 1 + gradient checkpointing on the
-    # ROCm math-SDPA fallback (measured peak ~11.2 GiB at 2048, OOM at 3072+).
-    # Over-long samples are middle-out truncated: system prompt + first user
-    # turn head kept, recent context + assistant reply tail kept.
+    # ROCm math-SDPA fallback. With compact decision_context packets, 2048-3072 covers
+    # typical turns; over-long samples are middle-out truncated.
     parser.add_argument("--max-seq-len", type=int, default=2048,
-                        help="Maximum sequence length (dataset max is 5844 tokens; 2048 fits 16 GB VRAM)")
-    parser.add_argument("--chat-template", type=Path, default=DEFAULT_CHAT_TEMPLATE,
-                        help="Path to the canonical chat template (defaults to chat_template.jinja next to this script)")
+                        help="Maximum sequence length (2048 fits 16 GB VRAM safely)")
+    parser.add_argument("--chat-template", type=Path, default=None,
+                        help="Optional custom chat template .jinja (defaults to model's native template; pass training/chat_template.jinja for Ministral-3-3B-Base)")
     parser.add_argument("--dry-run", action="store_true", help="Perform setup and validation check without running training")
+    parser.add_argument("--save-steps", type=int, default=0,
+                        help="Save a resumable checkpoint every N optimizer steps (0 = save once per epoch)")
     parser.add_argument("--resume-from-checkpoint", type=str, default=None,
                         help="Checkpoint directory to resume training from")
     args = parser.parse_args()
@@ -202,16 +218,21 @@ def main():
     print(f"Effective Batch:  {args.batch_size * args.grad_accum}")
     print("=" * 70)
 
-    # 1. Tokenizer Setup — always bind the tokenizer to chat_template.jinja so
-    # training-time formatting is byte-identical to the stored template (and to
-    # the template later embedded in the exported GGUF metadata).
-    print("[1/5] Loading Tokenizer & binding chat_template.jinja...")
-    tokenizer = AutoTokenizer.from_pretrained(args.model_path, fix_mistral_regex=True)
+    # 1. Tokenizer Setup — preserve native chat template (e.g. Qwen3 ChatML) unless
+    # --chat-template is explicitly provided (or the model has no native template).
+    print("[1/5] Loading Tokenizer...")
+    tok_kwargs = {"fix_mistral_regex": True} if "mistral" in args.model_path.lower() else {}
+    tokenizer = AutoTokenizer.from_pretrained(args.model_path, **tok_kwargs)
     if tokenizer.pad_token is None:
         tokenizer.pad_token = tokenizer.eos_token
-    chat_template = load_chat_template(args.chat_template)
-    tokenizer.chat_template = chat_template
-    print(f"  Chat template loaded from: {args.chat_template}")
+    if args.chat_template is not None:
+        tokenizer.chat_template = load_chat_template(args.chat_template)
+        print(f"  Chat template loaded from: {args.chat_template}")
+    elif not getattr(tokenizer, "chat_template", None):
+        tokenizer.chat_template = load_chat_template(DEFAULT_CHAT_TEMPLATE)
+        print(f"  No native chat_template found; fell back to: {DEFAULT_CHAT_TEMPLATE}")
+    else:
+        print("  Using model's native chat_template.")
 
     # 2. Dataset Loading & Mapping
     print("[2/5] Tokenizing dataset with response-only loss masking...")
@@ -238,11 +259,7 @@ def main():
 
     # 3. Model Loading
     print(f"[3/5] Loading Base Model ({args.model_path}) in bfloat16...")
-    model = AutoModelForImageTextToText.from_pretrained(
-        args.model_path,
-        dtype=torch.bfloat16,
-        device_map="auto"
-    )
+    model = load_base_model(args.model_path)
     model.gradient_checkpointing_enable(gradient_checkpointing_kwargs={"use_reentrant": False})
 
     # 4. LoRA Setup
@@ -278,7 +295,8 @@ def main():
         bf16=True,
         logging_steps=10,
         eval_strategy="epoch" if val_path.exists() else "no",
-        save_strategy="epoch",
+        save_strategy="steps" if args.save_steps > 0 else "epoch",
+        save_steps=args.save_steps if args.save_steps > 0 else 500,
         save_total_limit=2,
         # ROCm/HIP cannot share CUDA tensors with dataloader workers (the
         # collator holds the model), so keep workers at 0.

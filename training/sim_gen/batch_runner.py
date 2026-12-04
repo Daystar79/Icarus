@@ -27,7 +27,10 @@ import json
 import os
 import random
 import re
+import shutil
+import subprocess
 import sys
+import tempfile
 import threading
 import time
 import urllib.error
@@ -100,6 +103,38 @@ PROVIDER_PRESETS: Dict[str, ProviderPreset] = {
         fallback_key="lm-studio",
         supports_json_mode=False,
     ),
+    "codex-cli": ProviderPreset(
+        name="codex-cli",
+        api_base="cli://codex",
+        api_key_env="CODEX_CLI_UNUSED",
+        default_model="codex-cli",
+        fallback_key="cli",
+        supports_json_mode=False,
+    ),
+    "grok-cli": ProviderPreset(
+        name="grok-cli",
+        api_base="cli://grok",
+        api_key_env="GROK_CLI_UNUSED",
+        default_model="grok-cli",
+        fallback_key="cli",
+        supports_json_mode=False,
+    ),
+    "vibe-cli": ProviderPreset(
+        name="vibe-cli",
+        api_base="cli://vibe",
+        api_key_env="VIBE_CLI_UNUSED",
+        default_model="vibe-cli",
+        fallback_key="cli",
+        supports_json_mode=False,
+    ),
+    "agy-cli": ProviderPreset(
+        name="agy-cli",
+        api_base="cli://agy",
+        api_key_env="AGY_CLI_UNUSED",
+        default_model="agy-cli",
+        fallback_key="cli",
+        supports_json_mode=False,
+    ),
 }
 
 RETRYABLE_HTTP_CODES = {408, 429, 500, 502, 503, 504}
@@ -113,11 +148,13 @@ TEACHER_SYSTEM_PROMPT = (
     "and never assert an emotion contradicting the dominant felt emotion. "
     "Keep host_notes and recalled_memories private unless the character chooses to disclose them. "
     "Respond ONLY with a single valid JSON object matching golem_loop.resolve() "
-    "(required: id matching event.id; allowed keys: id, character_id, action, outcome, reply, "
-    "appraisal [0..100 for interest/attraction/disgust/unease/uncertainty], experience, "
-    "activity [op in start/complete/extend/interrupt/resume], goal_events [object keyed by goal ID], "
-    "motivation_events [object keyed by motivation ID], plans, learning, "
-    "remember, dialect, dream, notebook). "
+    "(required: id matching event.id; usually action + reply for incoming turns; "
+    "omit optional keys when they do not genuinely apply to this turn! "
+    "Optional keys when warranted: character_id, outcome, appraisal [0..100 for interest/attraction/disgust/unease/uncertainty], "
+    "experience, activity [op in start/complete/extend/interrupt/resume], "
+    "goal_events [object keyed by goal ID; each requires non-empty 'evidence'; if 'choice' is supplied it must be exactly 'pursued', 'passed', or 'prevented'; if 'status' is supplied it must be active/blocked/dormant/completed/abandoned; optional amendment fields: objective, motivation, horizon, progress, commitment], "
+    "motivation_events [object keyed by motivation ID, each requiring non-empty 'evidence' + reason/strength/status], "
+    "plans, learning [{topic, observation}], remember [{id, kind, summary, reason, cues}], dialect, dream, notebook). "
     "You may include an optional '_think' string key for brief private in-character reasoning."
 )
 
@@ -281,6 +318,164 @@ def build_episode_schedule(
     return schedule
 
 
+def _find_cli_binary(name: str) -> str:
+    found = shutil.which(name)
+    if found:
+        return found
+    extra_candidates = {
+        "grok": [Path.home() / ".grok" / "bin" / "grok"],
+        "codex": [Path("/usr/bin/codex"), Path.home() / ".local" / "bin" / "codex"],
+        "vibe": [Path("/usr/bin/vibe"), Path.home() / ".local" / "bin" / "vibe"],
+        "agy": [Path("/usr/bin/agy"), Path.home() / ".local" / "bin" / "agy"],
+    }
+    for cand in extra_candidates.get(name, []):
+        if cand.is_file():
+            return str(cand)
+    raise FileNotFoundError(f"CLI binary '{name}' not found on PATH")
+
+
+def call_cli_teacher(
+    *,
+    cli_name: str,
+    model: str,
+    pending: Dict[str, Any],
+    timeout: int = 180,
+    retry_feedback: Optional[str] = None,
+) -> Dict[str, Any]:
+    """Invokes a local headless AI CLI (`codex` or `grok`) without requiring API keys."""
+    binary = _find_cli_binary(cli_name)
+    user_payload = json.dumps(pending, ensure_ascii=False)
+    if retry_feedback:
+        user_payload += (
+            f"\n\nYour previous JSON decision was rejected by golem_loop.resolve(): {retry_feedback}. "
+            "Return ONLY a corrected, valid JSON object matching event.id."
+        )
+
+    if cli_name == "codex":
+        full_prompt = f"{TEACHER_SYSTEM_PROMPT}\n\nPending request JSON:\n{user_payload}"
+        with tempfile.NamedTemporaryFile(prefix="icarus-codex-", suffix=".json", delete=False) as tf:
+            out_path = Path(tf.name)
+        try:
+            cmd = [
+                binary,
+                "exec",
+                "--ephemeral",
+                "--sandbox",
+                "read-only",
+                "--color",
+                "never",
+                "-o",
+                str(out_path),
+            ]
+            if model and model != "codex-cli":
+                cmd.extend(["-m", model])
+            cmd.append(full_prompt)
+            res = subprocess.run(cmd, check=False, capture_output=True, text=True, timeout=timeout)
+            if res.returncode != 0:
+                raise RuntimeError(f"codex exec failed ({res.returncode}): {res.stderr[-600:]} {res.stdout[-600:]}")
+            content = out_path.read_text(encoding="utf-8").strip()
+            if not content:
+                raise ValueError("Empty output from codex exec")
+            return parse_teacher_response(content)
+        finally:
+            out_path.unlink(missing_ok=True)
+
+    if cli_name == "grok":
+        with tempfile.NamedTemporaryFile(prefix="icarus-grok-", suffix=".txt", mode="w", encoding="utf-8", delete=False) as pf:
+            pf.write(f"Pending request JSON:\n{user_payload}\n")
+            prompt_path = Path(pf.name)
+        try:
+            cmd = [
+                binary,
+                "--no-memory",
+                "--no-plan",
+                "--no-subagents",
+                "--disable-web-search",
+                "--tools",
+                "",
+                "--system-prompt-override",
+                TEACHER_SYSTEM_PROMPT,
+                "--prompt-file",
+                str(prompt_path),
+            ]
+            if model and model != "grok-cli":
+                cmd.extend(["-m", model])
+            res = subprocess.run(cmd, check=False, capture_output=True, text=True, timeout=timeout)
+            if res.returncode != 0:
+                raise RuntimeError(f"grok cli failed ({res.returncode}): {res.stderr[-600:]} {res.stdout[-600:]}")
+            content = res.stdout.strip()
+            if not content:
+                raise ValueError("Empty output from grok cli")
+            return parse_teacher_response(content)
+        finally:
+            prompt_path.unlink(missing_ok=True)
+
+    if cli_name == "vibe":
+        with tempfile.NamedTemporaryFile(prefix="icarus-vibe-sys-", suffix=".txt", mode="w", encoding="utf-8", delete=False) as sf:
+            sf.write(TEACHER_SYSTEM_PROMPT + "\n")
+            sys_path = Path(sf.name)
+        with tempfile.NamedTemporaryFile(prefix="icarus-vibe-prompt-", suffix=".txt", mode="w", encoding="utf-8", delete=False) as pf:
+            pf.write(f"Pending request JSON:\n{user_payload}\n")
+            prompt_path = Path(pf.name)
+        try:
+            cmd = [
+                binary,
+                "--workdir",
+                tempfile.gettempdir(),
+                "--system-prompt-file",
+                str(sys_path),
+                "--prompt-file",
+                str(prompt_path),
+                "--output",
+                "text",
+                "--max-turns",
+                "1",
+            ]
+            if model and model != "vibe-cli":
+                cmd.extend(["--model", model])
+            res = subprocess.run(cmd, check=False, capture_output=True, text=True, timeout=timeout)
+            if res.returncode != 0:
+                raise RuntimeError(f"vibe cli failed ({res.returncode}): {res.stderr[-600:]} {res.stdout[-600:]}")
+            content = res.stdout.strip()
+            if not content:
+                raise ValueError("Empty output from vibe cli")
+            return parse_teacher_response(content)
+        finally:
+            sys_path.unlink(missing_ok=True)
+            prompt_path.unlink(missing_ok=True)
+
+    if cli_name == "agy":
+        full_prompt = f"{TEACHER_SYSTEM_PROMPT}\n\nPending request JSON:\n{user_payload}"
+        cmd = [
+            binary,
+            "--output-format",
+            "text",
+            "--disable-slash-commands",
+            "--effort",
+            "low",
+            "--sandbox",
+        ]
+        if model and model != "agy-cli":
+            cmd.extend(["--model", model])
+        cmd.extend(["--print", full_prompt])
+        res = subprocess.run(
+            cmd,
+            cwd=tempfile.gettempdir(),
+            check=False,
+            capture_output=True,
+            text=True,
+            timeout=timeout,
+        )
+        if res.returncode != 0:
+            raise RuntimeError(f"agy cli failed ({res.returncode}): {res.stderr[-600:]} {res.stdout[-600:]}")
+        content = res.stdout.strip()
+        if not content:
+            raise ValueError("Empty output from agy cli")
+        return parse_teacher_response(content)
+
+    raise ValueError(f"Unsupported CLI teacher backend: {cli_name}")
+
+
 def call_teacher_with_backoff(
     *,
     api_base: str,
@@ -295,7 +490,16 @@ def call_teacher_with_backoff(
     retry_feedback: Optional[str] = None,
     extra_headers: Optional[Dict[str, str]] = None,
 ) -> Dict[str, Any]:
-    """Calls an OpenAI-compatible teacher endpoint with exponential backoff on transient errors."""
+    """Calls an OpenAI-compatible teacher endpoint (or local CLI backend) with backoff."""
+    if api_base.startswith("cli://"):
+        cli_name = api_base[len("cli://") :].strip()
+        return call_cli_teacher(
+            cli_name=cli_name,
+            model=model,
+            pending=pending,
+            timeout=max(timeout, 180),
+            retry_feedback=retry_feedback,
+        )
     messages: List[Dict[str, str]] = [
         {"role": "system", "content": TEACHER_SYSTEM_PROMPT},
         {"role": "user", "content": json.dumps(pending, ensure_ascii=False)},
@@ -740,7 +944,11 @@ def parse_args(argv: Optional[Sequence[str]] = None) -> argparse.Namespace:
     parser.add_argument("--turns-override", type=int, default=None, help="Force exact turn count for all scenarios")
     parser.add_argument("--offset", type=int, default=0, help="Skip the first N scheduled episodes")
     parser.add_argument("--max-episodes", type=int, default=None, help="Run at most N episodes")
-    parser.add_argument("--start-at", default="2026-06-01T14:00:00Z", help="ISO-8601 UTC start timestamp for episodes")
+    parser.add_argument(
+        "--start-at",
+        default="",
+        help="ISO-8601 UTC start timestamp for episodes (defaults to current UTC time)",
+    )
 
     parser.add_argument("--workers", type=int, default=4, help="Parallel episode worker threads (default: 4)")
     parser.add_argument("--temperature", type=float, default=0.75, help="Teacher sampling temperature")
