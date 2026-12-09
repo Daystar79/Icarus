@@ -201,6 +201,40 @@ def _drain_pending(
     return resolved_decisions
 
 
+def _generate_beat_prompt_with_retry(
+    teacher: TeacherBackend,
+    *,
+    speaker_name: str,
+    listener_name: str,
+    day_index: int,
+    phase: str,
+    scene_time_str: str,
+    seed_hint: str,
+    topic: str,
+    recent_summary: str,
+    max_retries: int = 3,
+) -> Dict[str, str]:
+    """Retries transient teacher failures on beat-prompt generation, falling back to seed_hint."""
+    for _ in range(max_retries + 1):
+        try:
+            out = teacher.generate_beat_prompt(
+                speaker_name=speaker_name,
+                listener_name=listener_name,
+                day_index=day_index,
+                phase=phase,
+                scene_time_str=scene_time_str,
+                seed_hint=seed_hint,
+                recent_summary=recent_summary,
+            )
+            text = str(out.get("text") or "").strip()
+            out_topic = str(out.get("topic") or "").strip()
+            if text:
+                return {"text": text, "topic": out_topic or topic}
+        except Exception:  # noqa: BLE001
+            continue
+    return {"text": seed_hint, "topic": topic}
+
+
 def _enqueue_event(gl, db_path: Path, event: Dict[str, Any], sim_now: datetime) -> None:
     with gl.transaction(db_path) as conn:
         config = gl.runtime_config(conn)
@@ -375,14 +409,17 @@ def run_pair_life(
                     first_db, first_cid, first_name = db_b, cid_b, name_b
                     second_db, second_cid, second_name = db_a, cid_a, name_a
 
-                prompt_out = teacher.generate_beat_prompt(
+                prompt_out = _generate_beat_prompt_with_retry(
+                    teacher,
                     speaker_name=second_name,
                     listener_name=first_name,
                     day_index=beat.day_index,
                     phase=beat.phase,
                     scene_time_str=sim_now.strftime("%A %H:%M"),
                     seed_hint=beat.seed_hint,
+                    topic=beat.topic,
                     recent_summary=recent_summary,
+                    max_retries=max_retries,
                 )
                 current_text = prompt_out["text"]
                 current_topic = prompt_out["topic"] or beat.topic

@@ -132,12 +132,13 @@ LIFE_DECISION_SYSTEM_PROMPT = (
     "body_check ({ate: bool, slept: bool, sensation: 'none'|'felt'}). "
     "Usual keys: action (brief physical/grounded beat), reply (for incoming turns; omit reply on silent solo idle/world turns when nobody is spoken to). "
     "Strict coupling rules: "
-    "- All numeric fields inside experience.stimulus MUST be from the exact allowed set (food_intake, exertion, physical_pain, emotional_distress, cold_exposure, heat_exposure, noise_exposure, bright_light_exposure, threat_level, social_pressure, physical_pleasure, sexual_pleasure, sexual_arousal) and MUST be plain integers 0..100 (NEVER strings or nested objects). Put any localized body-part sensation inside experience.stimulus.somatic_map, never as extra keys in experience.stimulus. "
+    "- All numeric fields inside experience.stimulus MUST be from the exact allowed set (food_intake, exertion, physical_pain, emotional_distress, cold_exposure, heat_exposure, noise_exposure, bright_light_exposure, threat_level, social_pressure, physical_pleasure, sexual_pleasure, sexual_arousal) and MUST be plain integers 0..100 (NEVER strings or nested objects). Put any localized body-part sensation inside experience.stimulus.somatic_map as {region: {sensation_name: int_0_to_100}} using strictly SINGULAR valid regions (e.g. stomach, chest, throat, head, eye, neck, shoulder, upper_back, lower_back, hand, skin, whole_body, optionally prefixed with left_/right_ — NEVER plurals like shoulders/eyes/hands and NEVER 'back'), never as extra keys in experience.stimulus. "
     "- If body_check.sensation == 'felt', include experience.stimulus with at least one integer bodily field (0..100) or somatic_map. "
     "- If body_check.ate == true, record experience.stimulus.food_intake as an integer 1..100 (e.g. 25 for a snack, 45 for a full meal; unless a completing meal activity applies it) and never set food_intake on activity.op == 'start'. "
     "- If body_check.slept == true (going to sleep now), start an activity with op='start', stable id (e.g. 'sleep-dayN'), kind='sleep', state='sleeping', and duration_seconds (e.g. 25200..28800). "
-    "- Any activity MUST set state to ONLY one of 'awake', 'resting', or 'sleeping' (never 'working', 'reading', etc.). "
-    "- If pressing_needs is non-empty on an idle turn, either address the need (e.g. eat/rest/sleep or start an addressing activity) OR include need_deferral mapping each pressing need to a short non-empty reason (e.g. {\"hunger\": \"finishing this task before eating\"}). "
+    "- Any activity MUST set op to one of 'start', 'complete', 'extend', 'interrupt', or 'resume', and state to ONLY one of 'awake', 'resting', or 'sleeping' (never 'working', 'reading', etc.). "
+    "- If pressing_needs is non-empty on an idle turn, either address the need (e.g. eat/rest/sleep or start an addressing activity) OR include need_deferral as {\"need\": \"<pressing_need>\", \"reason\": \"<short non-empty reason>\"} (or a list of such objects if multiple needs are pressing, e.g. [{\"need\": \"hunger\", \"reason\": \"finishing this task before eating\"}]). "
+    "- When emotionally or socially engaged, include appraisal with integer scores 0..100 for relevant keys (interest, attraction, disgust, unease, uncertainty); omit appraisal rather than emitting an empty {}. "
     "- Omit goal_events on ordinary turns. If emitted, goal_events MUST be a JSON object keyed by an existing goal ID, where each value is an object containing a non-empty 'evidence' string (describing the observed event or choice) and optional choice ('pursued'|'passed'|'prevented') or status ('active'|'blocked'|'dormant'|'completed'|'abandoned'). "
     "- Only emit remember (list of {id, kind, summary, reason, cues}) for real milestones worth carrying into future days (~2-5% of turns). "
     "- Only emit notebook when the character genuinely jots a personal note, and dream ({scene, fragment, cues, mood}) only when dream_opportunity is present. "
@@ -334,8 +335,10 @@ class TeacherBackend:
                     str(prompt_path),
                     "--output",
                     "text",
+                    "--enabled-tools",
+                    "__none__",
                     "--max-turns",
-                    "1",
+                    "2",
                 ]
                 if self.model and self.model != "vibe-cli":
                     cmd.extend(["--model", self.model])

@@ -50,6 +50,57 @@ class TestLifeGen(unittest.TestCase):
         self.assertEqual(parsed["id"], "e1")
         self.assertEqual(parsed["_think"], "Body is tired, keep it brief.")
 
+    def test_beat_prompt_retry_recovers_and_falls_back(self) -> None:
+        class _FlakyTeacher:
+            def __init__(self, fail_times: int) -> None:
+                self.calls = 0
+                self.fail_times = fail_times
+
+            def generate_beat_prompt(self, **_kwargs):
+                self.calls += 1
+                if self.calls <= self.fail_times:
+                    raise RuntimeError("transient cli error")
+                return {"text": "Recovered prompt", "topic": "recovered"}
+
+        t1 = _FlakyTeacher(fail_times=2)
+        out1 = life_runner._generate_beat_prompt_with_retry(
+            t1,
+            speaker_name="A",
+            listener_name="B",
+            day_index=1,
+            phase="exchange",
+            scene_time_str="Monday 12:00",
+            seed_hint="Fallback hint",
+            topic="fallback_topic",
+            recent_summary="",
+            max_retries=2,
+        )
+        self.assertEqual(out1, {"text": "Recovered prompt", "topic": "recovered"})
+        self.assertEqual(t1.calls, 3)
+
+        t2 = _FlakyTeacher(fail_times=5)
+        out2 = life_runner._generate_beat_prompt_with_retry(
+            t2,
+            speaker_name="A",
+            listener_name="B",
+            day_index=1,
+            phase="exchange",
+            scene_time_str="Monday 12:00",
+            seed_hint="Fallback hint",
+            topic="fallback_topic",
+            recent_summary="",
+            max_retries=2,
+        )
+        self.assertEqual(out2, {"text": "Fallback hint", "topic": "fallback_topic"})
+        self.assertEqual(t2.calls, 3)
+
+    def test_system_prompt_has_valid_need_deferral_and_somatic_map_guidance(self) -> None:
+        prompt = teachers.LIFE_DECISION_SYSTEM_PROMPT
+        self.assertIn('"need": "<pressing_need>"', prompt)
+        self.assertIn("experience.stimulus.somatic_map as {region: {sensation_name: int_0_to_100}}", prompt)
+        self.assertIn("upper_back", prompt)
+        self.assertIn("NEVER plurals like shoulders/eyes/hands", prompt)
+
     def test_end_to_end_multi_day_mock_life_and_export(self) -> None:
         gl = life_runner.load_golem_loop()
         teacher = teachers.TeacherBackend("mock")
