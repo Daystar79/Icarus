@@ -1,0 +1,569 @@
+#!/usr/bin/env python3
+"""Pluggable teacher backends for multi-day synthetic Golem life generation.
+
+Supports:
+- Local headless CLI teachers: agy-cli, codex-cli, vibe-cli, grok-cli
+- OpenAI-compatible HTTP APIs: gemini, openai, grok, openrouter, local, lmstudio
+- Deterministic mock backend for zero-cost dry runs and unit tests
+"""
+
+from __future__ import annotations
+
+import json
+import os
+import shutil
+import subprocess
+import tempfile
+import time
+import urllib.error
+import urllib.request
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Any, Dict, Optional
+
+
+@dataclass(frozen=True)
+class ProviderPreset:
+    name: str
+    api_base: str
+    api_key_env: str
+    default_model: str
+    fallback_key: str = ""
+    supports_json_mode: bool = True
+
+
+PROVIDER_PRESETS: Dict[str, ProviderPreset] = {
+    "agy-cli": ProviderPreset(
+        name="agy-cli",
+        api_base="cli://agy",
+        api_key_env="AGY_CLI_UNUSED",
+        default_model="agy-cli",
+        fallback_key="cli",
+        supports_json_mode=False,
+    ),
+    "codex-cli": ProviderPreset(
+        name="codex-cli",
+        api_base="cli://codex",
+        api_key_env="CODEX_CLI_UNUSED",
+        default_model="codex-cli",
+        fallback_key="cli",
+        supports_json_mode=False,
+    ),
+    "vibe-cli": ProviderPreset(
+        name="vibe-cli",
+        api_base="cli://vibe",
+        api_key_env="VIBE_CLI_UNUSED",
+        default_model="vibe-cli",
+        fallback_key="cli",
+        supports_json_mode=False,
+    ),
+    "grok-cli": ProviderPreset(
+        name="grok-cli",
+        api_base="cli://grok",
+        api_key_env="GROK_CLI_UNUSED",
+        default_model="grok-cli",
+        fallback_key="cli",
+        supports_json_mode=False,
+    ),
+    "gemini": ProviderPreset(
+        name="gemini",
+        api_base="https://generativelanguage.googleapis.com/v1beta/openai",
+        api_key_env="GEMINI_API_KEY",
+        default_model="gemini-2.5-flash",
+    ),
+    "openai": ProviderPreset(
+        name="openai",
+        api_base="https://api.openai.com/v1",
+        api_key_env="OPENAI_API_KEY",
+        default_model="gpt-4.1-mini",
+    ),
+    "grok": ProviderPreset(
+        name="grok",
+        api_base="https://api.x.ai/v1",
+        api_key_env="XAI_API_KEY",
+        default_model="grok-3-mini",
+    ),
+    "openrouter": ProviderPreset(
+        name="openrouter",
+        api_base="https://openrouter.ai/api/v1",
+        api_key_env="OPENROUTER_API_KEY",
+        default_model="x-ai/grok-3-mini",
+    ),
+    "local": ProviderPreset(
+        name="local",
+        api_base="http://127.0.0.1:8080/v1",
+        api_key_env="LOCAL_API_KEY",
+        default_model="local-model",
+        fallback_key="local",
+        supports_json_mode=False,
+    ),
+    "lmstudio": ProviderPreset(
+        name="lmstudio",
+        api_base="http://127.0.0.1:1234/v1",
+        api_key_env="LMSTUDIO_API_KEY",
+        default_model="local-model",
+        fallback_key="lm-studio",
+        supports_json_mode=False,
+    ),
+    "mock": ProviderPreset(
+        name="mock",
+        api_base="mock://local",
+        api_key_env="MOCK_UNUSED",
+        default_model="mock",
+        fallback_key="mock",
+        supports_json_mode=False,
+    ),
+}
+
+RETRYABLE_HTTP_CODES = {408, 429, 500, 502, 503, 504}
+
+LIFE_DECISION_SYSTEM_PROMPT = (
+    "You are inhabiting a consenting adult character living a continuous multi-day life inside Simulacra/Golem. "
+    "Read identity_anchor, body, emotions, maintenance_needs, pressing_needs, scene_time, current_goals, "
+    "recalled_memories, relationship_state, body_echo, activity, and recent. "
+    "Carry real continuity across days: remember prior conversations, routines, promises, meals, and sleep. "
+    "Never invent physiological numbers, never leak engine jargon (polyvagal, Z1-Z6, reactive/deliberative, "
+    "mask_strain, psychosomatic, salience, somatic_map), never copy 8+ consecutive words from card fields, "
+    "never calmly concede under acute stress/arousal, and never assert an emotion contradicting the dominant felt emotion. "
+    "Keep host_notes and recalled_memories private unless this character chooses to disclose them. "
+    "Keep ordinary turns light and natural: do NOT fill optional fields unless something genuinely happens this turn. "
+    "Required keys on EVERY turn: "
+    "id (exact event.id), "
+    "body_check ({ate: bool, slept: bool, sensation: 'none'|'felt'}). "
+    "Usual keys: action (brief physical/grounded beat), reply (for incoming turns; omit reply on silent solo idle/world turns when nobody is spoken to). "
+    "Strict coupling rules: "
+    "- All numeric fields inside experience.stimulus MUST be from the exact allowed set (food_intake, exertion, physical_pain, emotional_distress, cold_exposure, heat_exposure, noise_exposure, bright_light_exposure, threat_level, social_pressure, physical_pleasure, sexual_pleasure, sexual_arousal) and MUST be plain integers 0..100 (NEVER strings or nested objects). Put any localized body-part sensation inside experience.stimulus.somatic_map, never as extra keys in experience.stimulus. "
+    "- If body_check.sensation == 'felt', include experience.stimulus with at least one integer bodily field (0..100) or somatic_map. "
+    "- If body_check.ate == true, record experience.stimulus.food_intake as an integer 1..100 (e.g. 25 for a snack, 45 for a full meal; unless a completing meal activity applies it) and never set food_intake on activity.op == 'start'. "
+    "- If body_check.slept == true (going to sleep now), start an activity with op='start', stable id (e.g. 'sleep-dayN'), kind='sleep', state='sleeping', and duration_seconds (e.g. 25200..28800). "
+    "- Any activity MUST set state to ONLY one of 'awake', 'resting', or 'sleeping' (never 'working', 'reading', etc.). "
+    "- If pressing_needs is non-empty on an idle turn, either address the need (e.g. eat/rest/sleep or start an addressing activity) OR include need_deferral mapping each pressing need to a short non-empty reason (e.g. {\"hunger\": \"finishing this task before eating\"}). "
+    "- Omit goal_events on ordinary turns. If emitted, goal_events MUST be a JSON object keyed by an existing goal ID, where each value is an object containing a non-empty 'evidence' string (describing the observed event or choice) and optional choice ('pursued'|'passed'|'prevented') or status ('active'|'blocked'|'dormant'|'completed'|'abandoned'). "
+    "- Only emit remember (list of {id, kind, summary, reason, cues}) for real milestones worth carrying into future days (~2-5% of turns). "
+    "- Only emit notebook when the character genuinely jots a personal note, and dream ({scene, fragment, cues, mood}) only when dream_opportunity is present. "
+    "- Optional '_think' string for brief private in-character arbitration (1-3 sentences, especially when balancing body pressure vs. choice). "
+    "Do NOT call any tools or shell commands. Respond ONLY with a single valid JSON object."
+)
+
+BEAT_PROMPT_SYSTEM = (
+    "You are a lightweight scene director for a continuous multi-day synthetic life simulation between consenting adults. "
+    "Given the current day, time of day, phase, and recent history, write a short, natural, grounded message or world event "
+    "(1-3 sentences, plain realistic everyday tone, no melodrama, no framework jargon). "
+    "Return ONLY a JSON object with keys: {\"text\": \"...\", \"topic\": \"...\"}."
+)
+
+
+def load_dotenv(path: Path) -> None:
+    """Loads KEY=VALUE pairs from a .env file without overriding existing env vars."""
+    if not path.is_file():
+        return
+    for raw_line in path.read_text(encoding="utf-8").splitlines():
+        line = raw_line.strip()
+        if not line or line.startswith("#"):
+            continue
+        if line.startswith("export "):
+            line = line[len("export ") :].strip()
+        if "=" not in line:
+            continue
+        key, val = line.split("=", 1)
+        key = key.strip()
+        val = val.strip()
+        if len(val) >= 2 and val[0] == val[-1] and val[0] in ("'", '"'):
+            val = val[1:-1]
+        if key and key not in os.environ:
+            os.environ[key] = val
+
+
+def parse_json_response(raw_content: str) -> Dict[str, Any]:
+    """Extracts a JSON object from teacher output, preserving optional [THINK] as _think."""
+    text = raw_content.strip()
+    think_text: Optional[str] = None
+
+    if text.startswith("[THINK]"):
+        end_idx = text.find("[/THINK]")
+        if end_idx != -1:
+            think_text = text[len("[THINK]") : end_idx].strip()
+            text = text[end_idx + len("[/THINK]") :].strip()
+
+    if text.startswith("```"):
+        lines = text.splitlines()
+        if len(lines) >= 2 and lines[-1].strip().startswith("```"):
+            text = "\n".join(lines[1:-1]).strip()
+        else:
+            text = "\n".join(lines[1:]).strip()
+
+    parsed_obj: Optional[Dict[str, Any]] = None
+    try:
+        candidate = json.loads(text)
+        if isinstance(candidate, dict):
+            parsed_obj = candidate
+    except json.JSONDecodeError:
+        start = text.find("{")
+        end = text.rfind("}")
+        if start != -1 and end > start:
+            candidate = json.loads(text[start : end + 1])
+            if isinstance(candidate, dict):
+                parsed_obj = candidate
+
+    if parsed_obj is None:
+        raise ValueError(f"Teacher response did not contain a JSON object: {raw_content[:180]!r}")
+
+    if think_text and "_think" not in parsed_obj:
+        parsed_obj["_think"] = think_text
+    return parsed_obj
+
+
+def _find_cli_binary(name: str) -> str:
+    found = shutil.which(name)
+    if found:
+        return found
+    extra_candidates = {
+        "grok": [Path.home() / ".grok" / "bin" / "grok"],
+        "codex": [Path("/usr/bin/codex"), Path.home() / ".local" / "bin" / "codex"],
+        "vibe": [Path("/usr/bin/vibe"), Path.home() / ".local" / "bin" / "vibe"],
+        "agy": [Path("/usr/bin/agy"), Path.home() / ".local" / "bin" / "agy"],
+    }
+    for cand in extra_candidates.get(name, []):
+        if cand.is_file():
+            return str(cand)
+    raise FileNotFoundError(f"CLI binary '{name}' not found on PATH")
+
+
+class TeacherBackend:
+    """Unified interface over CLI teachers, OpenAI-compatible APIs, and mock mode."""
+
+    def __init__(
+        self,
+        provider: str,
+        *,
+        model: Optional[str] = None,
+        api_base: Optional[str] = None,
+        api_key: Optional[str] = None,
+        temperature: float = 0.75,
+        timeout: int = 180,
+        max_http_retries: int = 5,
+    ) -> None:
+        if provider not in PROVIDER_PRESETS:
+            raise ValueError(f"Unknown provider {provider!r}; expected one of {sorted(PROVIDER_PRESETS)}")
+        self.preset = PROVIDER_PRESETS[provider]
+        self.provider = provider
+        self.model = model or self.preset.default_model
+        self.api_base = api_base or self.preset.api_base
+        self.api_key = api_key or os.environ.get(self.preset.api_key_env, "") or self.preset.fallback_key
+        self.temperature = temperature
+        self.timeout = timeout
+        self.max_http_retries = max_http_retries
+
+    def _call_cli(self, system_prompt: str, user_prompt: str) -> Dict[str, Any]:
+        cli_name = self.api_base[len("cli://") :].strip()
+        binary = _find_cli_binary(cli_name)
+
+        if cli_name == "codex":
+            full_prompt = f"{system_prompt}\n\n{user_prompt}"
+            with tempfile.NamedTemporaryFile(prefix="icarus-life-codex-", suffix=".json", delete=False) as tf:
+                out_path = Path(tf.name)
+            try:
+                cmd = [
+                    binary,
+                    "exec",
+                    "--ephemeral",
+                    "--sandbox",
+                    "read-only",
+                    "--color",
+                    "never",
+                    "-o",
+                    str(out_path),
+                ]
+                if self.model and self.model != "codex-cli":
+                    cmd.extend(["-m", self.model])
+                cmd.append(full_prompt)
+                res = subprocess.run(cmd, check=False, capture_output=True, text=True, timeout=self.timeout)
+                if res.returncode != 0:
+                    raise RuntimeError(f"codex exec failed ({res.returncode}): {res.stderr[-500:]}")
+                content = out_path.read_text(encoding="utf-8").strip()
+                if not content:
+                    raise ValueError("Empty output from codex exec")
+                return parse_json_response(content)
+            finally:
+                out_path.unlink(missing_ok=True)
+
+        if cli_name == "agy":
+            full_prompt = f"{system_prompt}\n\n{user_prompt}"
+            cmd = [
+                binary,
+                "--output-format",
+                "text",
+                "--disable-slash-commands",
+                "--effort",
+                "low",
+                "--sandbox",
+            ]
+            if self.model and self.model != "agy-cli":
+                cmd.extend(["--model", self.model])
+            cmd.extend(["--print", full_prompt])
+            res = subprocess.run(
+                cmd,
+                cwd=tempfile.gettempdir(),
+                check=False,
+                capture_output=True,
+                text=True,
+                timeout=self.timeout,
+            )
+            if res.returncode != 0:
+                raise RuntimeError(f"agy cli failed ({res.returncode}): {res.stderr[-500:]}")
+            content = res.stdout.strip()
+            if not content:
+                raise ValueError("Empty output from agy cli")
+            return parse_json_response(content)
+
+        if cli_name == "vibe":
+            with tempfile.NamedTemporaryFile(prefix="icarus-life-vibe-sys-", suffix=".txt", mode="w", encoding="utf-8", delete=False) as sf:
+                sf.write(system_prompt + "\n")
+                sys_path = Path(sf.name)
+            with tempfile.NamedTemporaryFile(prefix="icarus-life-vibe-prompt-", suffix=".txt", mode="w", encoding="utf-8", delete=False) as pf:
+                pf.write(user_prompt + "\n")
+                prompt_path = Path(pf.name)
+            try:
+                cmd = [
+                    binary,
+                    "--workdir",
+                    tempfile.gettempdir(),
+                    "--system-prompt-file",
+                    str(sys_path),
+                    "--prompt-file",
+                    str(prompt_path),
+                    "--output",
+                    "text",
+                    "--max-turns",
+                    "1",
+                ]
+                if self.model and self.model != "vibe-cli":
+                    cmd.extend(["--model", self.model])
+                res = subprocess.run(cmd, check=False, capture_output=True, text=True, timeout=self.timeout)
+                if res.returncode != 0:
+                    raise RuntimeError(f"vibe cli failed ({res.returncode}): {res.stderr[-500:]}")
+                content = res.stdout.strip()
+                if not content:
+                    raise ValueError("Empty output from vibe cli")
+                return parse_json_response(content)
+            finally:
+                sys_path.unlink(missing_ok=True)
+                prompt_path.unlink(missing_ok=True)
+
+        if cli_name == "grok":
+            with tempfile.NamedTemporaryFile(prefix="icarus-life-grok-", suffix=".txt", mode="w", encoding="utf-8", delete=False) as pf:
+                pf.write(user_prompt + "\n")
+                prompt_path = Path(pf.name)
+            try:
+                cmd = [
+                    binary,
+                    "--no-memory",
+                    "--no-plan",
+                    "--no-subagents",
+                    "--disable-web-search",
+                    "--tools",
+                    "",
+                    "--system-prompt-override",
+                    system_prompt,
+                    "--prompt-file",
+                    str(prompt_path),
+                ]
+                if self.model and self.model != "grok-cli":
+                    cmd.extend(["-m", self.model])
+                res = subprocess.run(cmd, check=False, capture_output=True, text=True, timeout=self.timeout)
+                if res.returncode != 0:
+                    raise RuntimeError(f"grok cli failed ({res.returncode}): {res.stderr[-500:]}")
+                content = res.stdout.strip()
+                if not content:
+                    raise ValueError("Empty output from grok cli")
+                return parse_json_response(content)
+            finally:
+                prompt_path.unlink(missing_ok=True)
+
+        raise ValueError(f"Unsupported CLI teacher backend: {cli_name}")
+
+    def _call_http(self, system_prompt: str, user_prompt: str) -> Dict[str, Any]:
+        payload: Dict[str, Any] = {
+            "model": self.model,
+            "temperature": self.temperature,
+            "messages": [
+                {"role": "system", "content": system_prompt},
+                {"role": "user", "content": user_prompt},
+            ],
+        }
+        if self.preset.supports_json_mode:
+            payload["response_format"] = {"type": "json_object"}
+
+        url = f"{self.api_base.rstrip('/')}/chat/completions"
+        headers = {
+            "Content-Type": "application/json",
+            "Authorization": f"Bearer {self.api_key}",
+        }
+        last_err: Optional[Exception] = None
+        for attempt in range(self.max_http_retries):
+            req = urllib.request.Request(
+                url,
+                data=json.dumps(payload).encode("utf-8"),
+                headers=headers,
+                method="POST",
+            )
+            try:
+                with urllib.request.urlopen(req, timeout=self.timeout) as resp:
+                    data = json.loads(resp.read().decode("utf-8"))
+                content = data["choices"][0]["message"]["content"]
+                return parse_json_response(content)
+            except urllib.error.HTTPError as exc:
+                body = exc.read().decode("utf-8", errors="replace")[:400]
+                last_err = RuntimeError(f"HTTP {exc.code}: {body}")
+                if exc.code in RETRYABLE_HTTP_CODES and attempt + 1 < self.max_http_retries:
+                    retry_after = exc.headers.get("Retry-After")
+                    delay = float(retry_after) if retry_after and retry_after.isdigit() else 2.0 * (2**attempt)
+                    time.sleep(min(delay, 30.0))
+                    continue
+                raise last_err from exc
+            except (urllib.error.URLError, TimeoutError, OSError) as exc:
+                last_err = exc
+                if attempt + 1 < self.max_http_retries:
+                    time.sleep(min(2.0 * (2**attempt), 30.0))
+                    continue
+                raise
+        raise RuntimeError(f"Teacher HTTP call failed after retries: {last_err}")
+
+    def _mock_decision(self, pending: Dict[str, Any], phase_hint: str = "") -> Dict[str, Any]:
+        """Deterministic, golem_loop.resolve()-valid decision for tests and dry runs."""
+        event = pending.get("event") or {}
+        event_id = event.get("id", "unknown")
+        kind = event.get("kind", "incoming")
+        char_id = pending.get("character_id") or (pending.get("identity_anchor") or {}).get("character_id") or "char"
+        name = (pending.get("identity_anchor") or {}).get("call_name") or char_id
+        context = str(event.get("text") or event.get("context") or "").strip()
+
+        decision: Dict[str, Any] = {
+            "id": event_id,
+            "character_id": char_id,
+            "body_check": {"ate": False, "slept": False, "sensation": "none"},
+            "_think": f"Staying grounded as {name} during {phase_hint or kind}; keeping the turn proportional.",
+        }
+
+        if phase_hint == "sleep":
+            decision["body_check"] = {"ate": False, "slept": True, "sensation": "none"}
+            decision["activity"] = {
+                "op": "start",
+                "id": f"sleep-{event_id}",
+                "kind": "sleep",
+                "state": "sleeping",
+                "duration_seconds": 27000,
+                "summary": "Turning in for the night.",
+            }
+            decision["action"] = f"{name} switches off the lamp and settles in for sleep."
+            if kind == "incoming":
+                decision["reply"] = "Calling it a night here. Catch you in the morning."
+            return decision
+
+        if phase_hint == "meal":
+            decision["body_check"] = {"ate": True, "slept": False, "sensation": "felt"}
+            decision["experience"] = {
+                "stimulus": {"food_intake": 35, "physical_pleasure": 18},
+            }
+            decision["action"] = f"{name} takes a slow break to eat a hot meal."
+            if kind == "incoming":
+                decision["reply"] = "Just sat down with something warm to eat—needed the break."
+            return decision
+
+        if pending.get("dream_opportunity"):
+            decision["dream"] = {
+                "scene": "A quiet hallway with rain tapping against the glass and an open notebook on a desk.",
+                "fragment": "Rain against the window and an unfinished page.",
+                "cues": ["rain", "open notebook", "morning"],
+            }
+
+        if phase_hint == "milestone" and kind == "incoming":
+            decision["remember"] = [
+                {
+                    "id": f"mem:{event_id}",
+                    "kind": "detailed",
+                    "summary": f"Shared a candid check-in about {event.get('topic') or 'the week ahead'}.",
+                    "reason": "Worth carrying into the rest of the week",
+                    "cues": [event.get("topic") or "week ahead", "check-in", "trust"],
+                }
+            ]
+
+        if kind == "incoming":
+            decision["action"] = f"{name} pauses for a beat, listening before answering."
+            snippet = context[:70].rstrip(".!?") if context else "the day so far"
+            decision["reply"] = f"Heard you on {snippet}. Let's take it one step at a time and see how the rest of the day shakes out."
+        elif kind == "world":
+            decision["action"] = f"{name} takes stock of the shift in the room and adjusts course."
+        else:
+            decision["action"] = f"{name} checks the clock and stays steady with the current routine."
+
+        return decision
+
+    def decide_turn(
+        self,
+        pending: Dict[str, Any],
+        *,
+        phase_hint: str = "",
+        day_index: int = 1,
+        retry_feedback: Optional[str] = None,
+    ) -> Dict[str, Any]:
+        if self.provider == "mock":
+            return self._mock_decision(pending, phase_hint=phase_hint)
+
+        meta_note = f"Simulation context: Day {day_index}, phase={phase_hint or 'routine'}."
+        if phase_hint == "sleep":
+            meta_note += " It is bedtime; if the character is ready to sleep, set body_check.slept=true and start a sleeping activity (duration_seconds 25200..28800)."
+        elif phase_hint == "meal":
+            meta_note += " A meal is available; if the character eats, set body_check.ate=true and record experience.stimulus.food_intake as an integer 1..100 (e.g. 35), NOT a string or object."
+        elif phase_hint == "milestone":
+            meta_note += " If something genuinely meaningful lands in this conversation, you may record a concise remember entry."
+
+        user_prompt = f"{meta_note}\n\nPending request JSON:\n{json.dumps(pending, ensure_ascii=False)}"
+        if retry_feedback:
+            user_prompt += (
+                f"\n\nYour previous JSON decision was rejected by golem_loop.resolve(): {retry_feedback}. "
+                "Fix the exact issue and return ONLY a single valid JSON object matching event.id."
+            )
+
+        if self.api_base.startswith("cli://"):
+            return self._call_cli(LIFE_DECISION_SYSTEM_PROMPT, user_prompt)
+        return self._call_http(LIFE_DECISION_SYSTEM_PROMPT, user_prompt)
+
+    def generate_beat_prompt(
+        self,
+        *,
+        speaker_name: str,
+        listener_name: str,
+        day_index: int,
+        phase: str,
+        scene_time_str: str,
+        seed_hint: str,
+        recent_summary: str,
+    ) -> Dict[str, str]:
+        """Generates a grounded opener/world beat for a day phase."""
+        if self.provider == "mock":
+            return {
+                "text": f"Day {day_index} ({phase}): {seed_hint}",
+                "topic": f"day{day_index}_{phase}",
+            }
+
+        user_prompt = json.dumps(
+            {
+                "speaker": speaker_name,
+                "listener": listener_name,
+                "day": day_index,
+                "phase": phase,
+                "time": scene_time_str,
+                "seed_hint": seed_hint,
+                "recent_summary": recent_summary[-1200:],
+            },
+            ensure_ascii=False,
+        )
+        if self.api_base.startswith("cli://"):
+            out = self._call_cli(BEAT_PROMPT_SYSTEM, user_prompt)
+        else:
+            out = self._call_http(BEAT_PROMPT_SYSTEM, user_prompt)
+        return {
+            "text": str(out.get("text") or seed_hint).strip(),
+            "topic": str(out.get("topic") or f"day{day_index}_{phase}").strip(),
+        }

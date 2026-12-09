@@ -26,6 +26,15 @@ class _FakeHTTPResponse:
 
 
 class TestIcarusConfig(unittest.TestCase):
+    def test_check_repetition_defaults_off_and_opts_in_via_env(self):
+        with mock.patch.dict(os.environ, {}, clear=True):
+            cfg_default = IcarusConfig()
+        self.assertFalse(cfg_default.check_repetition)
+
+        with mock.patch.dict(os.environ, {"ICARUS_CHECK_REPETITION": "1"}, clear=True):
+            cfg_opt_in = IcarusConfig()
+        self.assertTrue(cfg_opt_in.check_repetition)
+
     def test_reads_environment_overrides(self):
         env = {
             "SIMULACRA_PATH": "/tmp/custom-simulacra",
@@ -38,6 +47,7 @@ class TestIcarusConfig(unittest.TestCase):
             "ICARUS_COMPACT_REQUEST": "0",
             "ICARUS_SPLIT_CACHE": "1",
             "ICARUS_USE_GRAMMAR": "1",
+            "ICARUS_CHECK_REPETITION": "1",
             "ICARUS_MAX_RETRIES": "4",
         }
         with mock.patch.dict(os.environ, env, clear=True):
@@ -52,6 +62,7 @@ class TestIcarusConfig(unittest.TestCase):
         self.assertFalse(cfg.compact_request)
         self.assertTrue(cfg.split_cache)
         self.assertTrue(cfg.use_grammar)
+        self.assertTrue(cfg.check_repetition)
         self.assertEqual(cfg.max_retries, 4)
 
 

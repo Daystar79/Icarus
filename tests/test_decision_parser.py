@@ -1,13 +1,85 @@
+import sys
 import unittest
+from pathlib import Path
 
+from icarus.contract import render_golem_decision_gbnf
 from icarus.decision import (
+    ALLOWED_DECISION_KEYS,
+    BODY_STIMULUS_FIELDS,
+    REGION_ZONE,
+    SYSTEM_TERMS,
+    VALID_GOAL_CHOICES,
+    VALID_GOAL_FIELDS,
+    VALID_GOAL_STATUSES,
+    VALID_MOTIVATION_FIELDS,
+    VALID_MOTIVATION_STATUSES,
+    VALID_PRESSING_NEEDS,
     build_messages,
+    check_repeated_reply_opener,
+    check_repeated_reply_phrase,
     compact_request,
     extract_event_id,
     extract_identity_anchor,
     extract_recent_replies,
+    is_valid_somatic_location,
     parse_decision,
 )
+
+
+def _simulacra_scripts_dir() -> Path:
+    return (Path(__file__).resolve().parents[2] / "Simulacra" / "scripts").resolve()
+
+
+class TestContractParityWithSimulacra(unittest.TestCase):
+    def test_allowed_decision_keys_exact_18(self):
+        expected = {
+            "id",
+            "character_id",
+            "action",
+            "outcome",
+            "reply",
+            "body_check",
+            "appraisal",
+            "experience",
+            "activity",
+            "goal_events",
+            "motivation_events",
+            "plans",
+            "learning",
+            "remember",
+            "dialect",
+            "dream",
+            "notebook",
+            "need_deferral",
+        }
+        self.assertEqual(ALLOWED_DECISION_KEYS, expected)
+        self.assertEqual(len(ALLOWED_DECISION_KEYS), 18)
+
+    def test_gbnf_file_matches_contract_generator(self):
+        gbnf_path = Path(__file__).resolve().parents[1] / "icarus" / "gbnf" / "golem_decision.gbnf"
+        self.assertEqual(gbnf_path.read_text(encoding="utf-8"), render_golem_decision_gbnf())
+
+    def test_parity_with_external_simulacra_modules(self):
+        scripts_dir = _simulacra_scripts_dir()
+        if not scripts_dir.is_dir():
+            self.skipTest(f"External Simulacra checkout not present at {scripts_dir}")
+
+        if str(scripts_dir) not in sys.path:
+            sys.path.insert(0, str(scripts_dir))
+        import goal_evolution  # type: ignore
+        import golem_somatic  # type: ignore
+        from golem_loop_modules import lifecycle  # type: ignore
+
+        self.assertEqual(BODY_STIMULUS_FIELDS, frozenset(lifecycle.BODY_STIMULUS_FIELDS))
+        self.assertEqual(REGION_ZONE, golem_somatic.REGION_ZONE)
+        self.assertEqual(len(REGION_ZONE), 75)
+        self.assertEqual(SYSTEM_TERMS, lifecycle.SYSTEM_TERMS)
+        self.assertEqual(set(VALID_PRESSING_NEEDS), set(lifecycle.PRESSING_NEED_BANDS.keys()))
+        self.assertEqual(set(VALID_GOAL_FIELDS), set(goal_evolution.GOAL_FIELDS))
+        self.assertEqual(set(VALID_GOAL_STATUSES), set(goal_evolution.STATUSES))
+        self.assertEqual(set(VALID_GOAL_CHOICES), set(goal_evolution.CHOICES))
+        self.assertEqual(set(VALID_MOTIVATION_FIELDS), set(goal_evolution.MOTIVATION_FIELDS))
+        self.assertEqual(set(VALID_MOTIVATION_STATUSES), set(goal_evolution.MOTIVATION_STATUSES))
 
 
 class TestDecisionParsing(unittest.TestCase):
@@ -31,25 +103,55 @@ class TestDecisionParsing(unittest.TestCase):
         self.assertEqual(decision["character_id"], "talia")
         self.assertNotIn("_think", decision)
 
+    def test_strips_explicit_nulls_on_optional_keys(self):
+        raw = (
+            '{"id":"evt_null","action":"Waits.","reply":"Quiet night.",'
+            '"body_check":{"ate":false,"slept":false,"sensation":"none"},'
+            '"outcome":null,"appraisal":null,"experience":null,"activity":null,'
+            '"goal_events":null,"motivation_events":null,"plans":null,"learning":null,'
+            '"remember":null,"dialect":null,"dream":null,"notebook":null,"need_deferral":null}'
+        )
+        decision, _, issues = parse_decision(
+            raw, expected_event_id="evt_null", require_body_check=True
+        )
+        self.assertEqual(issues, [])
+        self.assertIsNotNone(decision)
+        self.assertEqual(set(decision.keys()), {"id", "action", "reply", "body_check"})
+
+        null_bc = '{"id":"evt_null2","reply":"Hi.","body_check":null}'
+        d2, _, i2 = parse_decision(null_bc, expected_event_id="evt_null2", require_body_check=True)
+        self.assertIsNone(d2)
+        self.assertTrue(any("missing required body_check" in i for i in i2))
+
     def test_rejects_mismatched_event_id_and_bad_appraisal(self):
         raw = '{"id":"wrong","appraisal":{"unease":150,"made_up":10}}'
         decision, _, issues = parse_decision(raw, expected_event_id="evt_03")
         self.assertIsNone(decision)
         self.assertGreaterEqual(len(issues), 3)
 
-    def test_compact_request_strips_static_guidance(self):
+    def test_compact_request_strips_static_guidance_and_preserves_live_body_signals(self):
         req = {
             "event": {"id": "evt_04", "kind": "incoming", "context": "Hello"},
             "reply_guidance": {"disclosure": "keep private"},
+            "body_echo": [{"field": "physical_pleasure", "value": 35, "band": "present"}],
+            "pressing_needs": [{"need": "hunger", "level": 68, "band": 0, "cue": "Hunger sits."}],
+            "goal_guidance": "Choose how to spend this turn.",
+            "expression_guidance": "An ordinary pause can be enough.",
             "behavior_guidance": {
                 "enforcement_rules": ["rule1"],
+                "identity_first_rule": "rule2",
                 "recent_action_pattern": ["waited"],
             },
         }
         compacted = compact_request(req)
         self.assertNotIn("reply_guidance", compacted)
         self.assertNotIn("enforcement_rules", compacted["behavior_guidance"])
+        self.assertNotIn("identity_first_rule", compacted["behavior_guidance"])
         self.assertEqual(compacted["behavior_guidance"]["recent_action_pattern"], ["waited"])
+        self.assertEqual(compacted["body_echo"], req["body_echo"])
+        self.assertEqual(compacted["pressing_needs"], req["pressing_needs"])
+        self.assertEqual(compacted["goal_guidance"], req["goal_guidance"])
+        self.assertEqual(compacted["expression_guidance"], req["expression_guidance"])
 
     def test_build_messages_supports_split_cache(self):
         payload = {
@@ -63,6 +165,159 @@ class TestDecisionParsing(unittest.TestCase):
         self.assertIn("Talia", msgs[0]["content"])
         self.assertEqual(msgs[1]["role"], "user")
         self.assertIn("evt_05", msgs[1]["content"])
+
+    def test_body_check_schema_and_cross_checks(self):
+        # Missing when required
+        d, _, issues = parse_decision('{"id":"bc_1","reply":"Hi."}', "bc_1", require_body_check=True)
+        self.assertIsNone(d)
+        self.assertTrue(any("missing required body_check" in i for i in issues))
+
+        # Wrong keys / non-bool / bad sensation
+        d_keys, _, i_keys = parse_decision(
+            '{"id":"bc_2","body_check":{"ate":false,"slept":false}}', "bc_2", require_body_check=True
+        )
+        self.assertIsNone(d_keys)
+        self.assertTrue(any("exact keys" in i for i in i_keys))
+
+        d_types, _, i_types = parse_decision(
+            '{"id":"bc_3","body_check":{"ate":0,"slept":"no","sensation":"maybe"}}',
+            "bc_3",
+            require_body_check=True,
+        )
+        self.assertIsNone(d_types)
+        self.assertTrue(any("booleans" in i for i in i_types))
+        self.assertTrue(any('"none" or "felt"' in i for i in i_types))
+
+        # food_intake vs ate=False
+        d_food_bad, _, i_food_bad = parse_decision(
+            '{"id":"bc_4","experience":{"stimulus":{"food_intake":45}},"body_check":{"ate":false,"slept":false,"sensation":"felt"}}',
+            "bc_4",
+            require_body_check=True,
+        )
+        self.assertIsNone(d_food_bad)
+        self.assertTrue(any("body_check.ate is false while food_intake" in i for i in i_food_bad))
+
+        d_food_ok, _, i_food_ok = parse_decision(
+            '{"id":"bc_4b","experience":{"stimulus":{"food_intake":45}},"body_check":{"ate":true,"slept":false,"sensation":"felt"}}',
+            "bc_4b",
+            require_body_check=True,
+        )
+        self.assertEqual(i_food_ok, [])
+        self.assertIsNotNone(d_food_ok)
+
+        # slept=True without sleeping activity
+        d_sleep_bad, _, i_sleep_bad = parse_decision(
+            '{"id":"bc_5","body_check":{"ate":false,"slept":true,"sensation":"none"}}',
+            "bc_5",
+            require_body_check=True,
+        )
+        self.assertIsNone(d_sleep_bad)
+        self.assertTrue(any("body_check.slept is true without a sleeping activity" in i for i in i_sleep_bad))
+
+        # slept=True with sleeping activity or sleeping split_cache request
+        d_sleep_ok1, _, i_sleep_ok1 = parse_decision(
+            '{"id":"bc_5b","activity":{"op":"start","id":"nap_1","kind":"sleep","state":"sleeping","duration_seconds":1800},"body_check":{"ate":false,"slept":true,"sensation":"none"}}',
+            "bc_5b",
+            require_body_check=True,
+        )
+        self.assertEqual(i_sleep_ok1, [])
+        self.assertIsNotNone(d_sleep_ok1)
+
+        d_sleep_ok2, _, i_sleep_ok2 = parse_decision(
+            '{"id":"bc_5c","body_check":{"ate":false,"slept":true,"sensation":"none"}}',
+            "bc_5c",
+            request_payload={"dynamic_turn": {"body": {"activity": "sleeping"}}},
+            require_body_check=True,
+        )
+        self.assertEqual(i_sleep_ok2, [])
+        self.assertIsNotNone(d_sleep_ok2)
+
+        # sensation="felt" without bodily stimulus field
+        d_sens_bad, _, i_sens_bad = parse_decision(
+            '{"id":"bc_6","body_check":{"ate":false,"slept":false,"sensation":"felt"}}',
+            "bc_6",
+            require_body_check=True,
+        )
+        self.assertIsNone(d_sens_bad)
+        self.assertTrue(any('body_check.sensation is "felt" without a bodily field' in i for i in i_sens_bad))
+
+        # sensation="felt" with bodily stimulus field
+        d_sens_ok, _, i_sens_ok = parse_decision(
+            '{"id":"bc_6b","experience":{"stimulus":{"cold_exposure":30}},"body_check":{"ate":false,"slept":false,"sensation":"felt"}}',
+            "bc_6b",
+            require_body_check=True,
+        )
+        self.assertEqual(i_sens_ok, [])
+        self.assertIsNotNone(d_sens_ok)
+
+    def test_somatic_map_validation_matches_simulacra_regions(self):
+        self.assertTrue(is_valid_somatic_location("chest"))
+        self.assertTrue(is_valid_somatic_location("left_shoulder"))
+        self.assertTrue(is_valid_somatic_location("right_ankle"))
+        self.assertTrue(is_valid_somatic_location("skin"))
+        self.assertTrue(is_valid_somatic_location("whole_body"))
+        self.assertFalse(is_valid_somatic_location("left_skin"))
+        self.assertFalse(is_valid_somatic_location("right_whole_body"))
+        self.assertFalse(is_valid_somatic_location("wings"))
+
+        good = (
+            '{"id":"som_1","body_check":{"ate":false,"slept":false,"sensation":"felt"},'
+            '"experience":{"stimulus":{"somatic_map":{'
+            '"left_shoulder":{"ache":40},'
+            '"skin":{"chill":25},'
+            '"whole_body":{"warmth":50},'
+            '"pelvic_floor":{"tension":15}'
+            "}}}}"
+        )
+        d_ok, _, i_ok = parse_decision(good, "som_1", require_body_check=True)
+        self.assertEqual(i_ok, [])
+        self.assertIsNotNone(d_ok)
+
+        bad_region = (
+            '{"id":"som_2","body_check":{"ate":false,"slept":false,"sensation":"felt"},'
+            '"experience":{"stimulus":{"somatic_map":{"left_skin":{"chill":20},"wings":{"ache":10}}}}}'
+        )
+        d_bad, _, i_bad = parse_decision(bad_region, "som_2", require_body_check=True)
+        self.assertIsNone(d_bad)
+        self.assertTrue(any("left_skin" in i for i in i_bad))
+        self.assertTrue(any("wings" in i for i in i_bad))
+
+        bad_intensity = (
+            '{"id":"som_3","body_check":{"ate":false,"slept":false,"sensation":"felt"},'
+            '"experience":{"stimulus":{"somatic_map":{"chest":{"tightness":101,"warmth":true,"":10}}}}}'
+        )
+        d_int, _, i_int = parse_decision(bad_intensity, "som_3", require_body_check=True)
+        self.assertIsNone(d_int)
+        self.assertTrue(any("101" in i for i in i_int))
+        self.assertTrue(any("True" in i for i in i_int))
+        self.assertTrue(any("empty sensation name" in i for i in i_int))
+
+    def test_need_deferral_validation(self):
+        good_single = (
+            '{"id":"nd_1","body_check":{"ate":false,"slept":false,"sensation":"none"},'
+            '"need_deferral":{"need":"hunger","reason":"Finishing the watch first."}}'
+        )
+        d1, _, i1 = parse_decision(good_single, "nd_1", require_body_check=True)
+        self.assertEqual(i1, [])
+        self.assertIsNotNone(d1)
+
+        good_list = (
+            '{"id":"nd_2","body_check":{"ate":false,"slept":false,"sensation":"none"},'
+            '"need_deferral":[{"need":"sleep_debt","reason":"Waiting for the ferry."},'
+            '{"need":"fatigue","reason":"Almost home."}]}'
+        )
+        d2, _, i2 = parse_decision(good_list, "nd_2", require_body_check=True)
+        self.assertEqual(i2, [])
+        self.assertIsNotNone(d2)
+
+        bad = (
+            '{"id":"nd_3","body_check":{"ate":false,"slept":false,"sensation":"none"},'
+            '"need_deferral":{"need":"boredom","reason":"   "}}'
+        )
+        d3, _, i3 = parse_decision(bad, "nd_3", require_body_check=True)
+        self.assertIsNone(d3)
+        self.assertTrue(any("need_deferral[0].need" in i for i in i3))
+        self.assertTrue(any("need_deferral[0].reason" in i for i in i3))
 
     def test_accepts_simulacra_extended_decision_keys(self):
         raw = (
@@ -193,29 +448,31 @@ class TestDecisionParsing(unittest.TestCase):
         self.assertEqual(extract_event_id(split), "evt_split")
         self.assertEqual(extract_identity_anchor(split), {"name": "Selene"})
 
-    def test_rejects_repeated_phrase_from_recent_replies(self):
+    def test_rejects_repeated_phrase_and_opener_from_recent_replies(self):
         payload = {
             "event": {"id": "evt_14"},
             "recent": [
-                {"id": "evt_12", "reply": "Yes. I am here. You can stay close if you want; I will hear you."},
+                {"id": "evt_11", "reply": "*She exhales slowly.* Stay if you want."},
+                {"id": "evt_12", "reply": "*She exhales slowly.* You can stay close if you want; I will hear you."},
             ],
         }
         recent = extract_recent_replies(payload)
-        self.assertEqual(len(recent), 1)
+        self.assertEqual(len(recent), 2)
+        self.assertIsNotNone(
+            check_repeated_reply_phrase(recent, "The room is quiet. You can stay close if you want; I will hear you.")
+        )
+        self.assertEqual(
+            check_repeated_reply_opener(recent, "*She exhales slowly.* Another turn."),
+            "*She exhales slowly.*",
+        )
 
-        repeated = '{"id":"evt_14","reply":"The room is quiet. You can stay close if you want; I will hear you."}'
+        repeated = '{"id":"evt_14","reply":"*She exhales slowly.* You can stay close if you want; I will hear you."}'
         decision, _, issues = parse_decision(
             repeated, expected_event_id="evt_14", recent_replies=recent
         )
         self.assertIsNone(decision)
         self.assertTrue(any("repeats phrase" in i for i in issues))
-
-        short_overlap = '{"id":"evt_14","reply":"She lets the breath settle and looks out the window."}'
-        decision_short, _, issues_short = parse_decision(
-            short_overlap, expected_event_id="evt_14", recent_replies=recent
-        )
-        self.assertEqual(issues_short, [])
-        self.assertIsNotNone(decision_short)
+        self.assertTrue(any("repeats opener" in i for i in issues))
 
         fresh = '{"id":"evt_14","reply":"The kettle is still warm on the stove."}'
         decision2, _, issues2 = parse_decision(

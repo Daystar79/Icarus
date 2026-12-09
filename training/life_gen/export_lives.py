@@ -1,0 +1,256 @@
+#!/usr/bin/env python3
+"""Export completed multi-day synthetic life SQLite DBs to SFT JSONL.
+
+Reads `runtime/life_runs/**/runtime.sqlite3`, projects stored requests through
+`golem_loop.decision_context()` (matching live `wake_character()`), re-attaches
+optional sidecar `[THINK]...[/THINK]` traces from `think_trace.jsonl`, applies
+optional mobile compaction (`--compact-ratio`), and prints life-shape telemetry.
+"""
+
+from __future__ import annotations
+
+import argparse
+import copy
+import json
+import os
+import random
+import sqlite3
+import sys
+from collections import Counter
+from pathlib import Path
+from typing import Any, Callable, Dict, List, Optional, Sequence, Tuple
+
+SCRIPT_DIR = Path(__file__).resolve().parent
+TRAINING_DIR = SCRIPT_DIR.parent
+REPO_ROOT = TRAINING_DIR.parent
+
+for p in (SCRIPT_DIR, TRAINING_DIR, REPO_ROOT):
+    if str(p) not in sys.path:
+        sys.path.insert(0, str(p))
+
+DEFAULT_SIMULACRA_DIR = Path(
+    os.environ.get("SIMULACRA_PATH", str(REPO_ROOT.parent / "Simulacra"))
+)
+
+SYSTEM_PROMPT_COMPACT = (
+    "You are the Simulacra cognitive decision engine inside the Golem loop. "
+    "Read identity_anchor, body, emotions, maintenance_needs, scene_time, recalled_memories, "
+    "relationship_state, and recent context. Never invent physiological numbers. "
+    "Output a single valid golem_loop.resolve() JSON object matching event.id "
+    "(with optional leading [THINK]...[/THINK] reasoning)."
+)
+
+SYSTEM_PROMPT_FULL = (
+    "You are the Simulacra cognitive decision engine inside the Golem loop. "
+    "Start from identity_anchor (voice, hard_bans, conversational_stance, cognitive_bias, cognitive_gift). "
+    "Use body, emotions, maintenance_needs, pressing_needs, body_echo, recalled_memories, and recent as ground truth—never invent bodily numbers. "
+    "Keep host_notes and recalled_memories private unless this character has reason to disclose them. "
+    "Obey behavior_guidance, goal_guidance, and reply_guidance. Output a single valid golem_loop.resolve() JSON object "
+    "matching event.id (with optional leading [THINK]...[/THINK] reasoning)."
+)
+
+STATIC_GUIDANCE_KEYS = (
+    "identity_first_rule",
+    "enforcement_rules",
+    "body_pressure_is_not_an_action_order",
+    "avoid_automatic_echo_or_repetition",
+)
+
+
+def load_projector(simulacra_dir: Path) -> Optional[Callable[[Dict[str, Any]], Dict[str, Any]]]:
+    scripts_dir = simulacra_dir / "scripts"
+    if not scripts_dir.is_dir():
+        return None
+    if str(scripts_dir) not in sys.path:
+        sys.path.insert(0, str(scripts_dir))
+    try:
+        import golem_loop  # type: ignore
+
+        return getattr(golem_loop, "decision_context", None)
+    except Exception:  # noqa: BLE001
+        return None
+
+
+def compact_request(req: Dict[str, Any]) -> Dict[str, Any]:
+    out = copy.deepcopy(req)
+    out.pop("reply_guidance", None)
+    bg = out.get("behavior_guidance")
+    if isinstance(bg, dict):
+        for key in STATIC_GUIDANCE_KEYS:
+            bg.pop(key, None)
+        if not bg:
+            out.pop("behavior_guidance", None)
+    return out
+
+
+def _load_think_map(life_dir: Path) -> Dict[Tuple[str, str], str]:
+    trace_path = life_dir / "think_trace.jsonl"
+    mapping: Dict[Tuple[str, str], str] = {}
+    if not trace_path.is_file():
+        return mapping
+    for line in trace_path.read_text(encoding="utf-8").splitlines():
+        line = line.strip()
+        if not line:
+            continue
+        try:
+            obj = json.loads(line)
+        except json.JSONDecodeError:
+            continue
+        eid = obj.get("event_id")
+        cid = obj.get("character_id")
+        think = obj.get("think")
+        if isinstance(eid, str) and isinstance(cid, str) and isinstance(think, str) and think.strip():
+            mapping[(cid, eid)] = think.strip()
+    return mapping
+
+
+def export_life_runs(
+    runs_dir: Path,
+    *,
+    compact_ratio: float = 0.75,
+    seed: int = 42,
+    include_think: bool = True,
+    completed_only: bool = True,
+    simulacra_dir: Path = DEFAULT_SIMULACRA_DIR,
+) -> Tuple[List[Dict[str, Any]], Dict[str, Any]]:
+    rng = random.Random(seed)
+    projector = load_projector(simulacra_dir)
+
+    records: List[Dict[str, Any]] = []
+    kind_counts: Counter[str] = Counter()
+    field_counts: Counter[str] = Counter()
+    body_check_counts: Counter[str] = Counter()
+    req_lengths: List[int] = []
+    dbs_exported = 0
+    lives_exported = 0
+
+    for life_dir in sorted(p for p in runs_dir.iterdir() if p.is_dir()):
+        if completed_only and not (life_dir / "_complete.json").is_file():
+            continue
+        db_paths = sorted(life_dir.glob("*/runtime.sqlite3"))
+        if not db_paths:
+            continue
+        lives_exported += 1
+        think_map = _load_think_map(life_dir) if include_think else {}
+
+        for db_path in db_paths:
+            dbs_exported += 1
+            conn = sqlite3.connect(f"file:{db_path}?mode=ro", uri=True)
+            conn.row_factory = sqlite3.Row
+            try:
+                rows = conn.execute(
+                    "SELECT id, request, decision FROM events "
+                    "WHERE status = 'resolved' AND request IS NOT NULL AND decision IS NOT NULL "
+                    "ORDER BY due, rowid"
+                ).fetchall()
+            finally:
+                conn.close()
+
+            for row in rows:
+                try:
+                    req = json.loads(row["request"])
+                    dec = json.loads(row["decision"])
+                except json.JSONDecodeError:
+                    continue
+                if not isinstance(req, dict) or not isinstance(dec, dict):
+                    continue
+
+                base_req = req
+                if projector is not None and "tick" in req:
+                    try:
+                        base_req = projector(req)
+                    except Exception:  # noqa: BLE001
+                        base_req = req
+
+                use_compact = rng.random() < compact_ratio
+                user_req = compact_request(base_req) if use_compact else base_req
+                sys_prompt = SYSTEM_PROMPT_COMPACT if use_compact else SYSTEM_PROMPT_FULL
+
+                char_id = (
+                    dec.get("character_id")
+                    or req.get("character_id")
+                    or (req.get("identity_anchor") or {}).get("character_id")
+                    or db_path.parent.name
+                )
+                event_id = str(row["id"])
+                event_kind = str((req.get("event") or {}).get("kind", "unknown"))
+
+                think = think_map.get((str(char_id), event_id), "")
+                assistant_content = json.dumps(dec, ensure_ascii=False)
+                if think:
+                    assistant_content = f"[THINK]{think}[/THINK]{assistant_content}"
+
+                user_content = json.dumps(user_req, ensure_ascii=False)
+                req_lengths.append(len(user_content))
+                kind_counts[event_kind] += 1
+                for k in ("reply", "experience", "activity", "remember", "dream", "notebook", "goal_events", "appraisal"):
+                    if k in dec and dec[k]:
+                        field_counts[k] += 1
+                bc = dec.get("body_check")
+                if isinstance(bc, dict):
+                    label = (
+                        "all_quiet"
+                        if (not bc.get("ate") and not bc.get("slept") and bc.get("sensation") == "none")
+                        else f"ate={bc.get('ate')}|slept={bc.get('slept')}|sens={bc.get('sensation')}"
+                    )
+                    body_check_counts[label] += 1
+
+                records.append(
+                    {
+                        "task": "sim_decide",
+                        "source": f"life_gen:{life_dir.name}:{char_id}",
+                        "character_id": char_id,
+                        "event_id": event_id,
+                        "event_kind": event_kind,
+                        "compact": use_compact,
+                        "messages": [
+                            {"role": "system", "content": sys_prompt},
+                            {"role": "user", "content": user_content},
+                            {"role": "assistant", "content": assistant_content},
+                        ],
+                    }
+                )
+
+    stats = {
+        "lives_exported": lives_exported,
+        "dbs_exported": dbs_exported,
+        "records": len(records),
+        "event_kinds": dict(kind_counts),
+        "decision_fields": dict(field_counts),
+        "body_check": dict(body_check_counts),
+        "avg_user_chars": (sum(req_lengths) // len(req_lengths)) if req_lengths else 0,
+        "max_user_chars": max(req_lengths) if req_lengths else 0,
+    }
+    return records, stats
+
+
+def main(argv: Optional[Sequence[str]] = None) -> int:
+    parser = argparse.ArgumentParser(description="Export multi-day synthetic life DBs to SFT JSONL.")
+    parser.add_argument("--runs-dir", type=Path, default=REPO_ROOT / "runtime" / "life_runs")
+    parser.add_argument("--out", type=Path, default=REPO_ROOT / "training_data" / "life_runs.jsonl")
+    parser.add_argument("--compact-ratio", type=float, default=0.75)
+    parser.add_argument("--seed", type=int, default=42)
+    parser.add_argument("--no-think", action="store_true")
+    parser.add_argument("--include-incomplete", action="store_true")
+    parser.add_argument("--simulacra-dir", type=Path, default=DEFAULT_SIMULACRA_DIR)
+    args = parser.parse_args(argv)
+
+    records, stats = export_life_runs(
+        args.runs_dir,
+        compact_ratio=args.compact_ratio,
+        seed=args.seed,
+        include_think=not args.no_think,
+        completed_only=not args.include_incomplete,
+        simulacra_dir=args.simulacra_dir,
+    )
+    args.out.parent.mkdir(parents=True, exist_ok=True)
+    with args.out.open("w", encoding="utf-8") as fh:
+        for rec in records:
+            fh.write(json.dumps(rec, ensure_ascii=False) + "\n")
+
+    print(json.dumps({"out": str(args.out), **stats}, indent=2))
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
