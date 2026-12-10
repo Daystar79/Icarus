@@ -129,6 +129,7 @@ LIFE_DECISION_SYSTEM_PROMPT = (
     "Keep ordinary turns light and natural: do NOT fill optional fields unless something genuinely happens this turn. "
     "Required keys on EVERY turn: "
     "id (exact event.id), "
+    "_think (1-3 sentences of brief private in-character arbitration explaining how body state, mood, routine, and identity shape this turn's choice — always include, never omit), "
     "body_check ({ate: bool, slept: bool, sensation: 'none'|'felt'}). "
     "Usual keys: action (brief physical/grounded beat), reply (for incoming turns; omit reply on silent solo idle/world turns when nobody is spoken to). "
     "Strict coupling rules: "
@@ -138,11 +139,10 @@ LIFE_DECISION_SYSTEM_PROMPT = (
     "- If body_check.slept == true (going to sleep now), start an activity with op='start', stable id (e.g. 'sleep-dayN'), kind='sleep', state='sleeping', and duration_seconds (e.g. 25200..28800). "
     "- Any activity MUST set op to one of 'start', 'complete', 'extend', 'interrupt', or 'resume', and state to ONLY one of 'awake', 'resting', or 'sleeping' (never 'working', 'reading', etc.). "
     "- If pressing_needs is non-empty on an idle turn, either address the need (e.g. eat/rest/sleep or start an addressing activity) OR include need_deferral as {\"need\": \"<pressing_need>\", \"reason\": \"<short non-empty reason>\"} (or a list of such objects if multiple needs are pressing, e.g. [{\"need\": \"hunger\", \"reason\": \"finishing this task before eating\"}]). "
-    "- When emotionally or socially engaged, include appraisal with integer scores 0..100 for relevant keys (interest, attraction, disgust, unease, uncertainty); omit appraisal rather than emitting an empty {}. "
+    "- On EVERY incoming (social/conversational) turn and any emotionally charged event, include appraisal with 1-3 relevant integer scores 0..100 from (interest, attraction, disgust, unease, uncertainty); omit appraisal on purely neutral solo turns rather than emitting an empty {}. "
     "- Omit goal_events on ordinary turns. If emitted, goal_events MUST be a JSON object keyed by an existing goal ID, where each value is an object containing a non-empty 'evidence' string (describing the observed event or choice) and optional choice ('pursued'|'passed'|'prevented') or status ('active'|'blocked'|'dormant'|'completed'|'abandoned'). "
     "- Only emit remember (list of {id, kind, summary, reason, cues}) for real milestones worth carrying into future days (~2-5% of turns). "
     "- Only emit notebook when the character genuinely jots a personal note, and dream ({scene, fragment, cues, mood}) only when dream_opportunity is present. "
-    "- Optional '_think' string for brief private in-character arbitration (1-3 sentences, especially when balancing body pressure vs. choice). "
     "Do NOT call any tools or shell commands. Respond ONLY with a single valid JSON object."
 )
 
@@ -268,6 +268,9 @@ class TeacherBackend:
                     binary,
                     "exec",
                     "--ephemeral",
+                    "--skip-git-repo-check",
+                    "-C",
+                    tempfile.gettempdir(),
                     "--sandbox",
                     "read-only",
                     "--color",
@@ -278,7 +281,14 @@ class TeacherBackend:
                 if self.model and self.model != "codex-cli":
                     cmd.extend(["-m", self.model])
                 cmd.append(full_prompt)
-                res = subprocess.run(cmd, check=False, capture_output=True, text=True, timeout=self.timeout)
+                res = subprocess.run(
+                    cmd,
+                    cwd=tempfile.gettempdir(),
+                    check=False,
+                    capture_output=True,
+                    text=True,
+                    timeout=self.timeout,
+                )
                 if res.returncode != 0:
                     raise RuntimeError(f"codex exec failed ({res.returncode}): {res.stderr[-500:]}")
                 content = out_path.read_text(encoding="utf-8").strip()
@@ -493,6 +503,7 @@ class TeacherBackend:
 
         if kind == "incoming":
             decision["action"] = f"{name} pauses for a beat, listening before answering."
+            decision["appraisal"] = {"interest": 55}
             snippet = context[:70].rstrip(".!?") if context else "the day so far"
             decision["reply"] = f"Heard you on {snippet}. Let's take it one step at a time and see how the rest of the day shakes out."
         elif kind == "world":

@@ -160,7 +160,8 @@ def _drain_pending(
         retry_feedback: Optional[str] = None
         last_err: Optional[Exception] = None
 
-        for _ in range(max_retries + 1):
+        event_kind = str((pending.get("event") or {}).get("kind") or "")
+        for attempt in range(max_retries + 1):
             try:
                 raw_decision = teacher.decide_turn(
                     packet,
@@ -172,6 +173,20 @@ def _drain_pending(
                 think_text = ""
                 if isinstance(decision.get("_think"), str):
                     think_text = decision.pop("_think").strip()
+
+                if attempt < max_retries:
+                    if not think_text:
+                        raise ValueError(
+                            "Missing required '_think' string (1-3 sentences of private in-character arbitration). "
+                            "Include '_think' in your JSON."
+                        )
+                    if event_kind == "incoming":
+                        app = decision.get("appraisal")
+                        if not isinstance(app, dict) or not app:
+                            raise ValueError(
+                                "Incoming social turns must include a non-empty 'appraisal' object with integer scores "
+                                "0..100 for relevant keys (interest, attraction, disgust, unease, uncertainty)."
+                            )
 
                 decision["id"] = event_id
                 decision.setdefault("character_id", character_id)

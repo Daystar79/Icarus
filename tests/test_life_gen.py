@@ -10,6 +10,8 @@ import unittest
 from datetime import datetime, timezone
 from pathlib import Path
 
+from unittest import mock
+
 import yaml
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
@@ -100,6 +102,97 @@ class TestLifeGen(unittest.TestCase):
         self.assertIn("experience.stimulus.somatic_map as {region: {sensation_name: int_0_to_100}}", prompt)
         self.assertIn("upper_back", prompt)
         self.assertIn("NEVER plurals like shoulders/eyes/hands", prompt)
+        self.assertIn("always include, never omit", prompt)
+        self.assertIn("On EVERY incoming (social/conversational) turn", prompt)
+
+    def test_codex_cli_isolates_workdir_from_repo(self) -> None:
+        teacher = teachers.TeacherBackend("codex-cli")
+        captured: dict = {}
+
+        def _fake_run(cmd, **kwargs):
+            captured["cmd"] = cmd
+            captured["kwargs"] = kwargs
+            out_idx = cmd.index("-o") + 1
+            Path(cmd[out_idx]).write_text('{"id": "e1", "_think": "ok", "body_check": {"ate": false, "slept": false, "sensation": "none"}}', encoding="utf-8")
+            return mock.Mock(returncode=0, stderr="", stdout="")
+
+        with mock.patch.object(teachers, "_find_cli_binary", return_value="/usr/bin/codex"):
+            with mock.patch.object(teachers.subprocess, "run", side_effect=_fake_run):
+                parsed = teacher._call_cli("sys", "usr")
+
+        self.assertEqual(parsed["_think"], "ok")
+        self.assertIn("--skip-git-repo-check", captured["cmd"])
+        self.assertIn("-C", captured["cmd"])
+        self.assertEqual(captured["kwargs"].get("cwd"), tempfile.gettempdir())
+
+    def test_drain_pending_retries_missing_think_and_incoming_appraisal(self) -> None:
+        gl = life_runner.load_golem_loop()
+        sim_now = datetime(2026, 11, 1, 9, 0, tzinfo=timezone.utc)
+
+        class _StepwiseTeacher:
+            def __init__(self) -> None:
+                self.calls = 0
+                self.feedbacks: list = []
+
+            def decide_turn(self, pending, *, phase_hint="", day_index=1, retry_feedback=None):
+                self.calls += 1
+                self.feedbacks.append(retry_feedback)
+                eid = pending["event"]["id"]
+                base = {
+                    "id": eid,
+                    "character_id": "01_kenji_takahashi",
+                    "body_check": {"ate": False, "slept": False, "sensation": "none"},
+                    "action": "Kenji glances up from the workbench.",
+                    "reply": "Morning—coffee is still hot if you want a cup.",
+                }
+                if self.calls == 1:
+                    return base  # Missing _think
+                if self.calls == 2:
+                    return {**base, "_think": "Still waking up, keep it warm and brief."}  # Missing appraisal
+                return {
+                    **base,
+                    "_think": "Still waking up, keep it warm and brief.",
+                    "appraisal": {"interest": 52},
+                }
+
+        with tempfile.TemporaryDirectory() as tmp:
+            char_dir = Path(tmp) / "char"
+            db_path, _, _ = life_runner._init_character_at(
+                gl, char_dir, self.card_a, "01_kenji_takahashi", sim_now
+            )
+            life_runner._enqueue_event(
+                gl,
+                db_path,
+                {
+                    "id": "ev-in-1",
+                    "kind": "incoming",
+                    "from": "Paloma",
+                    "text": "Morning, got a minute before the shop opens?",
+                    "topic": "morning",
+                },
+                sim_now,
+            )
+            teacher = _StepwiseTeacher()
+            trace_path = Path(tmp) / "think_trace.jsonl"
+            decisions = life_runner._drain_pending(
+                gl,
+                db_path,
+                "01_kenji_takahashi",
+                sim_now,
+                teacher,
+                trace_path,
+                day_index=1,
+                phase_hint="exchange",
+                max_retries=3,
+            )
+            self.assertEqual(teacher.calls, 3)
+            self.assertIn("_think", teacher.feedbacks[1] or "")
+            self.assertIn("appraisal", teacher.feedbacks[2] or "")
+            self.assertEqual(len(decisions), 1)
+            self.assertEqual(decisions[0].get("appraisal"), {"interest": 52})
+            traces = [json.loads(l) for l in trace_path.read_text(encoding="utf-8").splitlines() if l.strip()]
+            self.assertEqual(len(traces), 1)
+            self.assertIn("Still waking up", traces[0]["think"])
 
     def test_end_to_end_multi_day_mock_life_and_export(self) -> None:
         gl = life_runner.load_golem_loop()
