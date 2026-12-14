@@ -250,7 +250,32 @@ def _generate_beat_prompt_with_retry(
     return {"text": seed_hint, "topic": topic}
 
 
+def _lookup_existing_event(gl, db_path: Path, event_id: str) -> Optional[Dict[str, Any]]:
+    """Returns stored status/input/decision if event_id already exists in Golem's SQLite DB."""
+    if not db_path.is_file():
+        return None
+    with gl.transaction(db_path) as conn:
+        row = conn.execute(
+            "SELECT status, input, decision FROM events WHERE id = ?",
+            (event_id,),
+        ).fetchone()
+    if row is None:
+        return None
+    status = str(row[0] or "")
+    try:
+        inp = json.loads(row[1]) if row[1] else {}
+    except Exception:  # noqa: BLE001
+        inp = {}
+    try:
+        dec = json.loads(row[2]) if row[2] else None
+    except Exception:  # noqa: BLE001
+        dec = None
+    return {"status": status, "input": inp, "decision": dec}
+
+
 def _enqueue_event(gl, db_path: Path, event: Dict[str, Any], sim_now: datetime) -> None:
+    if _lookup_existing_event(gl, db_path, str(event["id"])) is not None:
+        return
     with gl.transaction(db_path) as conn:
         config = gl.runtime_config(conn)
         gl.enqueue(conn, event, config["history"], sim_now)
@@ -424,20 +449,26 @@ def run_pair_life(
                     first_db, first_cid, first_name = db_b, cid_b, name_b
                     second_db, second_cid, second_name = db_a, cid_a, name_a
 
-                prompt_out = _generate_beat_prompt_with_retry(
-                    teacher,
-                    speaker_name=second_name,
-                    listener_name=first_name,
-                    day_index=beat.day_index,
-                    phase=beat.phase,
-                    scene_time_str=sim_now.strftime("%A %H:%M"),
-                    seed_hint=beat.seed_hint,
-                    topic=beat.topic,
-                    recent_summary=recent_summary,
-                    max_retries=max_retries,
-                )
-                current_text = prompt_out["text"]
-                current_topic = prompt_out["topic"] or beat.topic
+                t0_id = f"{life_id}-d{beat.day_index}-b{beat.beat_index}-t0-{first_cid}"
+                existing_t0 = _lookup_existing_event(gl, first_db, t0_id)
+                if existing_t0 is not None and str((existing_t0.get("input") or {}).get("text") or "").strip():
+                    current_text = str(existing_t0["input"]["text"]).strip()
+                    current_topic = str(existing_t0["input"].get("topic") or beat.topic)
+                else:
+                    prompt_out = _generate_beat_prompt_with_retry(
+                        teacher,
+                        speaker_name=second_name,
+                        listener_name=first_name,
+                        day_index=beat.day_index,
+                        phase=beat.phase,
+                        scene_time_str=sim_now.strftime("%A %H:%M"),
+                        seed_hint=beat.seed_hint,
+                        topic=beat.topic,
+                        recent_summary=recent_summary,
+                        max_retries=max_retries,
+                    )
+                    current_text = prompt_out["text"]
+                    current_topic = prompt_out["topic"] or beat.topic
                 turn_now = sim_now
 
                 for t_idx in range(beat.turns):
@@ -446,8 +477,23 @@ def run_pair_life(
                     else:
                         rx_db, rx_cid, rx_name, tx_name = second_db, second_cid, second_name, first_name
 
+                    event_id = f"{life_id}-d{beat.day_index}-b{beat.beat_index}-t{t_idx}-{rx_cid}"
+                    existing = _lookup_existing_event(gl, rx_db, event_id)
+                    if existing is not None and existing["status"] == "resolved":
+                        dec = existing.get("decision") or {}
+                        reply = dec.get("reply", "").strip() if isinstance(dec.get("reply"), str) else ""
+                        if reply:
+                            log_line = f"Day {beat.day_index} {rx_name}: {reply[:180]}"
+                            if log_line not in recent_log:
+                                recent_log.append(log_line)
+                            current_text = reply
+                        else:
+                            break
+                        turn_now = turn_now + timedelta(minutes=beat.turn_gap_minutes)
+                        continue
+
                     ev = {
-                        "id": f"{life_id}-d{beat.day_index}-b{beat.beat_index}-t{t_idx}-{rx_cid}",
+                        "id": event_id,
                         "kind": "incoming",
                         "text": current_text,
                         "context": f"{tx_name}: {current_text}",

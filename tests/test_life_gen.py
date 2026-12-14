@@ -264,6 +264,70 @@ class TestLifeGen(unittest.TestCase):
             self.assertIn("incoming", stats["event_kinds"])
             self.assertIn("world", stats["event_kinds"])
 
+    def test_resume_mid_exchange_reuses_existing_events(self) -> None:
+        """Resuming after a failure on turn t1 must reuse t0 from SQLite instead of colliding on event ID."""
+        gl = life_runner.load_golem_loop()
+        base_teacher = teachers.TeacherBackend("mock")
+
+        class _MidExchangeFailingTeacher:
+            provider = "mock"
+            model = "mock"
+
+            def __init__(self) -> None:
+                self.prompt_calls = 0
+                self.fail_on_t1 = True
+
+            def generate_beat_prompt(self, **kwargs):
+                self.prompt_calls += 1
+                out = base_teacher.generate_beat_prompt(**kwargs)
+                return {"text": f"{out['text']} (attempt {self.prompt_calls})", "topic": out["topic"]}
+
+            def decide_turn(self, pending, *, phase_hint="", day_index=1, retry_feedback=None):
+                eid = str((pending.get("event") or {}).get("id") or "")
+                if self.fail_on_t1 and "-t1-" in eid:
+                    raise RuntimeError("simulated mid-exchange failure on t1")
+                return base_teacher.decide_turn(
+                    pending, phase_hint=phase_hint, day_index=day_index, retry_feedback=retry_feedback
+                )
+
+        teacher = _MidExchangeFailingTeacher()
+
+        with tempfile.TemporaryDirectory() as tmp:
+            life_dir = Path(tmp) / "life_resume_test"
+            res1 = life_runner.run_pair_life(
+                gl,
+                life_id="life_resume_test",
+                life_dir=life_dir,
+                card_a_path=self.card_a,
+                card_b_path=self.card_b,
+                teacher=teacher,
+                days=1,
+                turns_per_exchange=2,
+                start_at=datetime(2026, 11, 1, 7, 0, tzinfo=timezone.utc),
+                seed=11,
+                max_retries=0,
+            )
+            self.assertEqual(res1.status, "failed")
+            self.assertIn("-t1-", res1.error)
+
+            # Now allow t1 to succeed and resume; must not hit 'Event ID already exists with different contents'
+            teacher.fail_on_t1 = False
+            res2 = life_runner.run_pair_life(
+                gl,
+                life_id="life_resume_test",
+                life_dir=life_dir,
+                card_a_path=self.card_a,
+                card_b_path=self.card_b,
+                teacher=teacher,
+                days=1,
+                turns_per_exchange=2,
+                start_at=datetime(2026, 11, 1, 7, 0, tzinfo=timezone.utc),
+                seed=11,
+                max_retries=1,
+            )
+            self.assertEqual(res2.status, "completed", res2.error)
+            self.assertTrue((life_dir / "_complete.json").is_file())
+
 
 if __name__ == "__main__":
     unittest.main()
