@@ -1,10 +1,10 @@
 #!/usr/bin/env python3
-"""Multi-day synthetic life runner for Simulacra / Golem.
+"""Multi-day synthetic life runner for Simulacra.
 
-Drives pairs of synthetic adult characters through continuous multi-day Golem
+Drives pairs of synthetic adult characters through continuous multi-day Simulacra
 lives (wake/dreams, meals, activities, multi-turn conversations, solo idle,
-world events, milestones, and overnight sleep) using a genuine accelerated
-Golem clock via `../Simulacra/scripts/golem_loop.py`.
+autonomous behavior turns, world events, milestones, and overnight sleep) using a
+genuine accelerated Simulacra clock via `../Simulacra/scripts/golem_loop.py`.
 """
 
 from __future__ import annotations
@@ -15,7 +15,9 @@ import json
 import os
 import random
 import shutil
+import signal
 import sys
+import threading
 import time
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
@@ -73,15 +75,14 @@ def _init_character_at(
     sim_start: datetime,
     *,
     idle_seconds: int = 3600,
-) -> Tuple[Path, Path, Path]:
-    """Creates character.yaml, character_log.yaml, and runtime.sqlite3 initialized at sim_start."""
+) -> Tuple[Path, Path, Optional[Path]]:
+    """Creates character.yaml and runtime.sqlite3 (durable state in SQLite) initialized at sim_start."""
     char_dir.mkdir(parents=True, exist_ok=True)
     local_card = char_dir / "character.yaml"
-    local_log = char_dir / "character_log.yaml"
     db_path = char_dir / "runtime.sqlite3"
 
     if db_path.is_file():
-        return db_path, local_card, local_log
+        return db_path, local_card, None
 
     card_data = yaml.safe_load(card_src.read_text(encoding="utf-8"))
     if not isinstance(card_data, dict):
@@ -90,22 +91,9 @@ def _init_character_at(
     card_data.setdefault("character_id", character_id)
     local_card.write_text(yaml.safe_dump(card_data, sort_keys=False, allow_unicode=True), encoding="utf-8")
 
-    init_log = {
-        "schema_version": 2,
-        "revision": 0,
-        "updated_at": sim_start.isoformat(timespec="seconds"),
-        "character_id": character_id,
-        "memories": {"detailed": [], "footnote": [], "dream": []},
-        "relational_baselines": {},
-        "goal_updates": {},
-        "temporary_effects": [],
-        "history": [],
-    }
-    local_log.write_text(yaml.safe_dump(init_log, sort_keys=False, allow_unicode=True), encoding="utf-8")
-
     args = argparse.Namespace(
         card=local_card,
-        log=local_log,
+        log=None,
         slug=None,
         idle_seconds=idle_seconds,
         import_history=None,
@@ -115,7 +103,7 @@ def _init_character_at(
     with gl.transaction(db_path) as conn:
         gl.setup(conn, args, sim_start)
 
-    return db_path, local_card, local_log
+    return db_path, local_card, None
 
 
 def _append_think(trace_path: Path, event_id: str, character_id: str, think: str) -> None:
@@ -196,7 +184,7 @@ def _drain_pending(
                 with gl.transaction(db_path) as conn:
                     config = gl.runtime_config(conn)
                     res = gl.resolve(conn, decision, config["history"], sim_now)
-                if res.get("remembered"):
+                if res.get("remembered") and hasattr(gl, "flush_memory_log"):
                     with gl.transaction(db_path) as conn:
                         gl.flush_memory_log(conn)
                 if think_text:
@@ -285,7 +273,7 @@ def _enqueue_event(gl, db_path: Path, event: Dict[str, Any], sim_now: datetime) 
 class LifeRunResult:
     life_id: str
     life_dir: Path
-    status: str  # completed | skipped | failed
+    status: str  # completed | skipped | paused | failed
     days: int
     beats_completed: int
     turns_resolved: int
@@ -307,6 +295,8 @@ def run_pair_life(
     seed: int = 42,
     max_retries: int = 3,
     force: bool = False,
+    stop_event: Optional[threading.Event] = None,
+    deadline_monotonic: Optional[float] = None,
 ) -> LifeRunResult:
     """Runs or resumes one continuous multi-day Golem life for two synthetic characters."""
     t0 = time.monotonic()
@@ -381,6 +371,19 @@ def run_pair_life(
 
     try:
         for beat in beats[next_beat_idx:]:
+            if (stop_event is not None and stop_event.is_set()) or (
+                deadline_monotonic is not None and time.monotonic() >= deadline_monotonic
+            ):
+                _save_state(next_beat_idx)
+                return LifeRunResult(
+                    life_id=life_id,
+                    life_dir=life_dir,
+                    status="paused",
+                    days=days,
+                    beats_completed=next_beat_idx,
+                    turns_resolved=turns_resolved,
+                    elapsed_sec=round(time.monotonic() - t0, 2),
+                )
             sim_now = parse_iso_utc(beat.at_iso)
             recent_summary = "\n".join(recent_log[-10:])
 
@@ -612,9 +615,57 @@ def build_pair_schedule(cards: Sequence[Path], *, max_pairs: Optional[int], seed
     return pairs
 
 
+def summarize_progress(out_dir: Path, jobs: Sequence[Tuple[str, Path, Path, Path, int]]) -> Dict[str, Any]:
+    """Summarizes multi-night progress across all scheduled life pairs."""
+    completed = []
+    in_progress = []
+    pending = []
+    total_turns = 0
+
+    for life_id, life_dir, _ca, _cb, _lseed in jobs:
+        comp_path = life_dir / "_complete.json"
+        state_path = life_dir / "life_state.json"
+        if comp_path.is_file():
+            try:
+                meta = json.loads(comp_path.read_text(encoding="utf-8"))
+            except json.JSONDecodeError:
+                meta = {}
+            turns = int(meta.get("turns_resolved", 0))
+            total_turns += turns
+            completed.append({"life_id": life_id, "turns_resolved": turns})
+        elif state_path.is_file():
+            try:
+                st = json.loads(state_path.read_text(encoding="utf-8"))
+            except json.JSONDecodeError:
+                st = {}
+            turns = int(st.get("turns_resolved", 0))
+            total_turns += turns
+            in_progress.append(
+                {
+                    "life_id": life_id,
+                    "next_beat_idx": int(st.get("next_beat_idx", 0)),
+                    "total_beats": int(st.get("total_beats", 0)),
+                    "turns_resolved": turns,
+                }
+            )
+        else:
+            pending.append(life_id)
+
+    return {
+        "out_dir": str(out_dir),
+        "total_pairs": len(jobs),
+        "completed_pairs": len(completed),
+        "in_progress_pairs": len(in_progress),
+        "pending_pairs": len(pending),
+        "turns_resolved_so_far": total_turns,
+        "in_progress": in_progress,
+        "next_pending": pending[:5],
+    }
+
+
 def main(argv: Optional[Sequence[str]] = None) -> int:
     load_dotenv(REPO_ROOT / ".env")
-    parser = argparse.ArgumentParser(description="Run continuous multi-day synthetic Golem lives.")
+    parser = argparse.ArgumentParser(description="Run continuous multi-day synthetic Simulacra lives.")
     parser.add_argument("--provider", choices=sorted(PROVIDER_PRESETS), default="agy-cli")
     parser.add_argument("--model", default=None)
     parser.add_argument("--api-base", default=None)
@@ -634,13 +685,31 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     parser.add_argument("--out-dir", type=Path, default=REPO_ROOT / "runtime" / "life_runs")
     parser.add_argument("--days", type=int, default=7, help="Simulated days per life run")
     parser.add_argument("--turns-per-exchange", type=int, default=4, help="Base turns per midday/evening exchange")
-    parser.add_argument("--max-pairs", type=int, default=None, help="Cap number of character pairs to run")
+    parser.add_argument("--max-pairs", type=int, default=None, help="Cap total number of character pairs in schedule")
+    parser.add_argument(
+        "--pairs-per-run",
+        type=int,
+        default=None,
+        help="Run at most N incomplete pairs in this session (for multi-night batching)",
+    )
+    parser.add_argument(
+        "--max-hours",
+        type=float,
+        default=None,
+        help="Graceful wall-clock budget in hours; pauses cleanly between beats for next-night resume",
+    )
+    parser.add_argument(
+        "--shard",
+        default=None,
+        help="Deterministic disjoint shard slice K/N (1-based, e.g. 1/2 for agy-cli, 2/2 for vibe-cli)",
+    )
     parser.add_argument("--workers", type=int, default=1, help="Parallel life workers")
     parser.add_argument("--seed", type=int, default=42)
     parser.add_argument("--max-retries", type=int, default=3)
     parser.add_argument("--timeout", type=int, default=180)
     parser.add_argument("--force", action="store_true", help="Restart completed lives from Day 1")
     parser.add_argument("--dry-run", action="store_true", help="Print planned pairs and beat counts without running")
+    parser.add_argument("--status", action="store_true", help="Print multi-night progress summary and exit")
     parser.add_argument("--simulacra-dir", type=Path, default=DEFAULT_SIMULACRA_DIR)
     args = parser.parse_args(argv)
 
@@ -649,30 +718,7 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     cards = collect_cards(cards_dirs, exclude_stems=exclude_stems)
     pairs = build_pair_schedule(cards, max_pairs=args.max_pairs, seed=args.seed)
 
-    if args.dry_run:
-        plan = []
-        for idx, (ca, cb) in enumerate(pairs, 1):
-            plan.append(
-                {
-                    "life_id": f"life_{idx:03d}_{ca.stem}__{cb.stem}",
-                    "card_a": str(ca),
-                    "card_b": str(cb),
-                    "days": args.days,
-                }
-            )
-        print(json.dumps({"provider": args.provider, "pairs": len(plan), "plan": plan}, indent=2))
-        return 0
-
-    gl = load_golem_loop(args.simulacra_dir)
-    teacher = TeacherBackend(
-        args.provider,
-        model=args.model,
-        api_base=args.api_base,
-        api_key=args.api_key,
-        timeout=args.timeout,
-    )
-
-    jobs = [
+    all_jobs = [
         (
             f"life_{idx:03d}_{ca.stem}__{cb.stem}",
             args.out_dir / f"life_{idx:03d}_{ca.stem}__{cb.stem}",
@@ -683,34 +729,85 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
         for idx, (ca, cb) in enumerate(pairs, 1)
     ]
 
-    results: List[LifeRunResult] = []
-    if args.workers <= 1:
-        for life_id, life_dir, ca, cb, lseed in jobs:
-            res = run_pair_life(
-                gl,
-                life_id=life_id,
-                life_dir=life_dir,
-                card_a_path=ca,
-                card_b_path=cb,
-                teacher=teacher,
-                days=args.days,
-                turns_per_exchange=args.turns_per_exchange,
-                seed=lseed,
-                max_retries=args.max_retries,
-                force=args.force,
+    if args.shard:
+        try:
+            k_str, n_str = str(args.shard).split("/", 1)
+            shard_k, shard_n = int(k_str), int(n_str)
+            if shard_n < 1 or not (1 <= shard_k <= shard_n):
+                raise ValueError
+        except ValueError as exc:
+            raise SystemExit(f"Invalid --shard {args.shard!r}: expected K/N with 1 <= K <= N") from exc
+        all_jobs = [job for pos, job in enumerate(all_jobs) if (pos % shard_n) == (shard_k - 1)]
+
+    if args.status:
+        print(json.dumps(summarize_progress(args.out_dir, all_jobs), indent=2))
+        return 0
+
+    if args.dry_run:
+        plan = [
+            {
+                "life_id": life_id,
+                "card_a": str(ca),
+                "card_b": str(cb),
+                "days": args.days,
+            }
+            for life_id, _life_dir, ca, cb, _lseed in all_jobs
+        ]
+        print(
+            json.dumps(
+                {"provider": args.provider, "shard": args.shard, "pairs": len(plan), "plan": plan},
+                indent=2,
             )
-            results.append(res)
+        )
+        return 0
+
+    # Select jobs for this session: skip already-completed pairs when --pairs-per-run is set,
+    # prioritizing any in-progress paused pairs first so they finish before starting new ones.
+    if args.pairs_per_run is not None and args.pairs_per_run >= 0 and not args.force:
+        in_prog = [j for j in all_jobs if not (j[1] / "_complete.json").is_file() and (j[1] / "life_state.json").is_file()]
+        not_started = [j for j in all_jobs if not (j[1] / "_complete.json").is_file() and not (j[1] / "life_state.json").is_file()]
+        jobs = (in_prog + not_started)[: args.pairs_per_run]
+    else:
+        jobs = all_jobs
+
+    gl = load_golem_loop(args.simulacra_dir)
+    teacher = TeacherBackend(
+        args.provider,
+        model=args.model,
+        api_base=args.api_base,
+        api_key=args.api_key,
+        timeout=args.timeout,
+    )
+
+    stop_event = threading.Event()
+    deadline_monotonic = (
+        time.monotonic() + args.max_hours * 3600.0
+        if args.max_hours is not None and args.max_hours > 0
+        else None
+    )
+    previous_handlers: Dict[int, Any] = {}
+    if threading.current_thread() is threading.main_thread():
+        def _handle_stop(signum: int, _frame: Any) -> None:
             print(
-                f"[{res.status.upper()}] {res.life_id}: days={res.days}, beats={res.beats_completed}, "
-                f"turns={res.turns_resolved}, elapsed={res.elapsed_sec}s"
-                + (f" err={res.error}" if res.error else ""),
+                f"\n[PAUSE] Received {signal.Signals(signum).name}; checkpointing after current beat...",
+                file=sys.stderr,
                 flush=True,
             )
-    else:
-        with concurrent.futures.ThreadPoolExecutor(max_workers=args.workers) as pool:
-            futs = [
-                pool.submit(
-                    run_pair_life,
+            stop_event.set()
+
+        for sig in (signal.SIGINT, signal.SIGTERM):
+            previous_handlers[sig] = signal.getsignal(sig)
+            signal.signal(sig, _handle_stop)
+
+    results: List[LifeRunResult] = []
+    try:
+        if args.workers <= 1:
+            for life_id, life_dir, ca, cb, lseed in jobs:
+                if stop_event.is_set() or (
+                    deadline_monotonic is not None and time.monotonic() >= deadline_monotonic
+                ):
+                    break
+                res = run_pair_life(
                     gl,
                     life_id=life_id,
                     life_dir=life_dir,
@@ -722,11 +819,9 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
                     seed=lseed,
                     max_retries=args.max_retries,
                     force=args.force,
+                    stop_event=stop_event,
+                    deadline_monotonic=deadline_monotonic,
                 )
-                for life_id, life_dir, ca, cb, lseed in jobs
-            ]
-            for fut in concurrent.futures.as_completed(futs):
-                res = fut.result()
                 results.append(res)
                 print(
                     f"[{res.status.upper()}] {res.life_id}: days={res.days}, beats={res.beats_completed}, "
@@ -734,6 +829,39 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
                     + (f" err={res.error}" if res.error else ""),
                     flush=True,
                 )
+        else:
+            with concurrent.futures.ThreadPoolExecutor(max_workers=args.workers) as pool:
+                futs = [
+                    pool.submit(
+                        run_pair_life,
+                        gl,
+                        life_id=life_id,
+                        life_dir=life_dir,
+                        card_a_path=ca,
+                        card_b_path=cb,
+                        teacher=teacher,
+                        days=args.days,
+                        turns_per_exchange=args.turns_per_exchange,
+                        seed=lseed,
+                        max_retries=args.max_retries,
+                        force=args.force,
+                        stop_event=stop_event,
+                        deadline_monotonic=deadline_monotonic,
+                    )
+                    for life_id, life_dir, ca, cb, lseed in jobs
+                ]
+                for fut in concurrent.futures.as_completed(futs):
+                    res = fut.result()
+                    results.append(res)
+                    print(
+                        f"[{res.status.upper()}] {res.life_id}: days={res.days}, beats={res.beats_completed}, "
+                        f"turns={res.turns_resolved}, elapsed={res.elapsed_sec}s"
+                        + (f" err={res.error}" if res.error else ""),
+                        flush=True,
+                    )
+    finally:
+        for sig, handler in previous_handlers.items():
+            signal.signal(sig, handler)
 
     failed = [r for r in results if r.status == "failed"]
     print(
@@ -742,6 +870,7 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
                 "total": len(results),
                 "completed": sum(1 for r in results if r.status == "completed"),
                 "skipped": sum(1 for r in results if r.status == "skipped"),
+                "paused": sum(1 for r in results if r.status == "paused"),
                 "failed": len(failed),
                 "turns_resolved": sum(r.turns_resolved for r in results),
             },

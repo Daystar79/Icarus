@@ -10,7 +10,7 @@ use serde_json::{Map, Value};
 
 use crate::somatic::{is_body_stimulus_field, validate_somatic_map};
 
-/// Full 18-key `golem_loop.resolve()` decision contract.
+/// Full 19-key Simulacra `resolve()` decision contract.
 pub const ALLOWED_DECISION_KEYS: &[&str] = &[
     "id",
     "character_id",
@@ -21,6 +21,7 @@ pub const ALLOWED_DECISION_KEYS: &[&str] = &[
     "appraisal",
     "experience",
     "activity",
+    "behavior",
     "goal_events",
     "motivation_events",
     "plans",
@@ -118,6 +119,26 @@ const BANNED_PROSE_JARGON: &[(&str, bool)] = &[
     ("defense_posture", true),
     ("relational_momentum", true),
     ("psychosomatic", true),
+    ("adrenaline", true),
+    ("dopamine", true),
+    ("serotonin", true),
+    ("oxytocin", true),
+    ("vasopressin", true),
+    ("endorphins", true),
+    ("melatonin", true),
+    ("cortisol", true),
+    ("endocrine", true),
+    ("autonomic", true),
+    ("ocular fatigue", true),
+    ("ocular strain", true),
+    ("sleep debt", true),
+    ("social comfort", true),
+    ("visceral comfort", true),
+    ("playful stimulation", true),
+    ("peripheral perfusion", true),
+    ("postural bracing", true),
+    ("register shift", true),
+    ("energy expenditure", true),
 ];
 
 /// Descriptive card fields checked for 8+ consecutive copied words (`lifecycle.copied_card_field`).

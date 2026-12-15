@@ -328,6 +328,110 @@ class TestLifeGen(unittest.TestCase):
             self.assertEqual(res2.status, "completed", res2.error)
             self.assertTrue((life_dir / "_complete.json").is_file())
 
+    def test_multi_night_pause_resume_and_pairs_per_run(self):
+        if not life_runner.DEFAULT_SIMULACRA_DIR.is_dir():
+            self.skipTest("External Simulacra checkout not available")
+
+        import threading
+
+        gl = life_runner.load_golem_loop(life_runner.DEFAULT_SIMULACRA_DIR)
+        teacher = teachers.TeacherBackend("mock")
+
+        with tempfile.TemporaryDirectory() as tmpdir:
+            tmp = Path(tmpdir)
+            life_dir = tmp / "life_pause_test"
+            stop = threading.Event()
+            stop.set()  # Trigger immediate graceful pause before beat 0
+
+            res_paused = life_runner.run_pair_life(
+                gl,
+                life_id="life_pause_test",
+                life_dir=life_dir,
+                card_a_path=self.card_a,
+                card_b_path=self.card_b,
+                teacher=teacher,
+                days=1,
+                turns_per_exchange=2,
+                seed=7,
+                stop_event=stop,
+            )
+            self.assertEqual(res_paused.status, "paused")
+            self.assertTrue((life_dir / "life_state.json").is_file())
+            self.assertFalse((life_dir / "_complete.json").is_file())
+
+            # Resume next night without stop_event -> finishes cleanly
+            res_done = life_runner.run_pair_life(
+                gl,
+                life_id="life_pause_test",
+                life_dir=life_dir,
+                card_a_path=self.card_a,
+                card_b_path=self.card_b,
+                teacher=teacher,
+                days=1,
+                turns_per_exchange=2,
+                seed=7,
+            )
+            self.assertEqual(res_done.status, "completed", res_done.error)
+            self.assertTrue((life_dir / "_complete.json").is_file())
+
+            # Verify --pairs-per-run skips completed pairs and runs the next batch
+            out_dir = tmp / "multi_night"
+            rc1 = life_runner.main(
+                [
+                    "--provider", "mock",
+                    "--cards-dir", str(REPO_ROOT / "training" / "sim_gen" / "cards"),
+                    "--out-dir", str(out_dir),
+                    "--days", "1",
+                    "--turns-per-exchange", "2",
+                    "--max-pairs", "3",
+                    "--pairs-per-run", "1",
+                    "--workers", "1",
+                ]
+            )
+            self.assertEqual(rc1, 0)
+            completed_night1 = list(out_dir.glob("*/_complete.json"))
+            self.assertEqual(len(completed_night1), 1)
+
+            rc2 = life_runner.main(
+                [
+                    "--provider", "mock",
+                    "--cards-dir", str(REPO_ROOT / "training" / "sim_gen" / "cards"),
+                    "--out-dir", str(out_dir),
+                    "--days", "1",
+                    "--turns-per-exchange", "2",
+                    "--max-pairs", "3",
+                    "--pairs-per-run", "1",
+                    "--workers", "1",
+                ]
+            )
+            self.assertEqual(rc2, 0)
+            completed_night2 = list(out_dir.glob("*/_complete.json"))
+            self.assertEqual(len(completed_night2), 2)
+
+    def test_shard_splits_pairs_into_disjoint_slices(self):
+        import io
+        from contextlib import redirect_stdout
+
+        buf1, buf2, buf_all = io.StringIO(), io.StringIO(), io.StringIO()
+        base_args = [
+            "--provider", "mock",
+            "--cards-dir", str(REPO_ROOT / "training" / "sim_gen" / "cards"),
+            "--dry-run",
+        ]
+        with redirect_stdout(buf_all):
+            life_runner.main(base_args)
+        with redirect_stdout(buf1):
+            life_runner.main(base_args + ["--shard", "1/2"])
+        with redirect_stdout(buf2):
+            life_runner.main(base_args + ["--shard", "2/2"])
+
+        ids_all = {p["life_id"] for p in json.loads(buf_all.getvalue())["plan"]}
+        ids_1 = {p["life_id"] for p in json.loads(buf1.getvalue())["plan"]}
+        ids_2 = {p["life_id"] for p in json.loads(buf2.getvalue())["plan"]}
+        self.assertEqual(ids_1 & ids_2, set())
+        self.assertEqual(ids_1 | ids_2, ids_all)
+        self.assertEqual(len(ids_1), len(ids_2))
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -1,16 +1,20 @@
-"""Persistent loop host binding Simulacra / Golem to an SLM."""
+"""Persistent loop host binding Simulacra to an SLM."""
 
 from __future__ import annotations
 
 import argparse
 import json
 import logging
+import re
 import signal
 import sys
+import textwrap
 import threading
 import uuid
 from pathlib import Path
 from typing import Any, Callable, Dict, Optional
+
+import yaml
 
 from .config import IcarusConfig
 from .decision import (
@@ -41,6 +45,55 @@ def load_golem_loop(simulacra_path: Path):
     return golem_loop
 
 
+def validate_init_files(card: Path, log: Optional[Path] = None) -> Dict[str, Optional[str]]:
+    """Pre-flight validation for character card and optional legacy YAML log before DB init."""
+    def _load_yaml_dict(path: Path, label: str) -> Dict[str, Any]:
+        try:
+            data = yaml.safe_load(path.read_text(encoding="utf-8"))
+        except yaml.YAMLError as exc:
+            raise ValueError(f"Malformed YAML in {label} ({path}): {exc}") from exc
+        if not isinstance(data, dict):
+            raise ValueError(f"Malformed YAML in {label} ({path}): expected a mapping")
+        return data
+
+    card_data = _load_yaml_dict(card, "card")
+    card_cid = card_data.get("character_id")
+    card_cid_str = str(card_cid).strip() if isinstance(card_cid, str) and card_cid.strip() else None
+
+    log_cid_str: Optional[str] = None
+    if log is not None:
+        log_data = _load_yaml_dict(log, "log")
+        log_cid = log_data.get("character_id")
+        log_cid_str = str(log_cid).strip() if isinstance(log_cid, str) and log_cid.strip() else None
+        if card_cid_str and log_cid_str and card_cid_str != log_cid_str:
+            raise ValueError(
+                f"character_id mismatch between card ({card_cid_str!r}) and log ({log_cid_str!r})"
+            )
+
+    return {"card_character_id": card_cid_str, "log_character_id": log_cid_str}
+
+
+def format_chat_reply(reply: str, *, action: Optional[str] = None, width: int = 80) -> str:
+    """Formats a character reply for terminal chat, splitting *stage* beats and wrapping lines."""
+    text = reply.strip()
+    has_somatic = bool(re.search(r"\*[^*\n]+\*", text))
+    segments: list[str] = []
+    if not has_somatic and action and action.strip():
+        segments.append(f"*{action.strip()}*")
+
+    parts = re.split(r"(\*[^*\n]+\*)", text)
+    for part in parts:
+        cleaned = " ".join(part.split()).strip()
+        if cleaned:
+            segments.append(cleaned)
+
+    wrapped = [
+        textwrap.fill(seg, width=max(10, width), break_long_words=False, break_on_hyphens=False)
+        for seg in segments
+    ]
+    return "\n\n".join(wrapped)
+
+
 def make_decide_callback(
     client: OpenAICompatibleSLMClient,
     config: IcarusConfig,
@@ -48,7 +101,7 @@ def make_decide_callback(
     character_id: Optional[str] = None,
     on_think: Optional[Callable[[str], None]] = None,
 ) -> Callable[[Dict[str, Any]], Dict[str, Any]]:
-    """Creates a golem_loop.wake_character() `decide(request)` callback backed by an SLM."""
+    """Creates a Simulacra wake_character() `decide(request)` callback backed by an SLM."""
     grammar_text: Optional[str] = None
     if config.use_grammar and config.grammar_path and config.grammar_path.is_file():
         grammar_text = config.grammar_path.read_text(encoding="utf-8")
@@ -57,13 +110,13 @@ def make_decide_callback(
         event_id = extract_event_id(payload)
         require_reply = extract_event_kind(payload) == "incoming"
         identity_anchor = extract_identity_anchor(payload)
-        recent_replies = extract_recent_replies(payload)
+        recent_replies = extract_recent_replies(payload) if config.check_repetition else None
         messages = build_messages(payload, compact=config.compact_request)
         last_issues = []
 
         for attempt in range(config.max_retries + 1):
             repetition_retry = attempt > 0 and all(
-                "repeats phrase" in issue for issue in last_issues
+                ("repeats phrase" in issue or "repeats opener" in issue) for issue in last_issues
             )
             if attempt == 0:
                 temp = config.temperature
@@ -100,6 +153,7 @@ def make_decide_callback(
                 recent_replies=recent_replies,
                 request_payload=payload,
                 require_reply=require_reply,
+                require_body_check=True,
             )
             if decision is not None:
                 if think and on_think:
@@ -109,7 +163,7 @@ def make_decide_callback(
             # If only a soft cross-turn repetition warning remains on the final attempt,
             # accept the otherwise schema-valid decision rather than failing the turn.
             if attempt == config.max_retries and issues and all(
-                "repeats phrase" in issue for issue in issues
+                ("repeats phrase" in issue or "repeats opener" in issue) for issue in issues
             ):
                 fallback_decision, fallback_think, fallback_issues = parse_decision(
                     raw,
@@ -119,6 +173,7 @@ def make_decide_callback(
                     recent_replies=None,
                     request_payload=payload,
                     require_reply=require_reply,
+                    require_body_check=True,
                 )
                 if fallback_decision is not None and not fallback_issues:
                     LOGGER.warning("Accepting reply after repetition retries: %s", "; ".join(issues))
@@ -139,7 +194,7 @@ def make_decide_callback(
             )
 
         raise RuntimeError(
-            f"SLM failed to produce a valid Golem decision after {config.max_retries + 1} attempts: "
+            f"SLM failed to produce a valid Simulacra decision after {config.max_retries + 1} attempts: "
             f"{'; '.join(last_issues)}"
         )
 
@@ -247,12 +302,12 @@ def run_daemon(
 
 
 def main(argv: Optional[list[str]] = None) -> int:
-    parser = argparse.ArgumentParser(description="Icarus — Simulacra / Golem SLM persistent host")
+    parser = argparse.ArgumentParser(description="Icarus — Simulacra SLM persistent host")
     parser.add_argument("--simulacra-path", type=Path, default=None, help="Path to Simulacra checkout")
     parser.add_argument("--slm-url", default=None, help="OpenAI-compatible SLM endpoint (default: http://127.0.0.1:8080/v1)")
     parser.add_argument("--model", default=None, help="Model name for the SLM endpoint")
     parser.add_argument("--full-request", action="store_true", help="Disable mobile/SLM request compaction")
-    parser.add_argument("--split-cache", action="store_true", help="Use Golem prompt_cache_split() for KV cache reuse")
+    parser.add_argument("--split-cache", action="store_true", help="Use Simulacra prompt_cache_split() for KV cache reuse")
     parser.add_argument("--use-grammar", action="store_true", help="Send GBNF grammar to llama-server")
     parser.add_argument("--show-think", action="store_true", help="Print private [THINK] blocks to stderr")
 
@@ -270,7 +325,7 @@ def main(argv: Optional[list[str]] = None) -> int:
     p_wake.add_argument("--message", default=None, help="Incoming message text (omit for quiet wake)")
     p_wake.add_argument("--event-id", default=None)
 
-    p_chat = sub.add_parser("chat", help="Interactive terminal chat bound to a persistent Golem DB")
+    p_chat = sub.add_parser("chat", help="Interactive terminal chat bound to a persistent Simulacra DB")
     p_chat.add_argument("--db", type=Path, required=True)
     p_chat.add_argument("--character-id", default=None)
 
@@ -305,6 +360,11 @@ def main(argv: Optional[list[str]] = None) -> int:
     gl = load_golem_loop(config.simulacra_path)
 
     if args.cmd == "init":
+        try:
+            validate_init_files(args.card, args.log)
+        except (ValueError, OSError) as exc:
+            print(f"Init validation failed: {exc}", file=sys.stderr)
+            return 1
         result = gl.initialize_character(
             args.db, args.card, log=args.log, idle_seconds=args.idle_seconds
         )
@@ -366,7 +426,7 @@ def main(argv: Optional[list[str]] = None) -> int:
             for ev in result.get("events", []):
                 reply = ev.get("reply")
                 if reply:
-                    print(f"\n{reply}\n")
+                    print(f"\n{format_chat_reply(reply, action=ev.get('action'))}\n")
         return 0
 
     if args.cmd == "daemon":

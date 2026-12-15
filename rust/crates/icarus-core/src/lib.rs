@@ -96,8 +96,8 @@ mod tests {
     }
 
     #[test]
-    fn allowed_decision_keys_has_all_18_golem_keys() {
-        assert_eq!(ALLOWED_DECISION_KEYS.len(), 18);
+    fn allowed_decision_keys_has_all_19_simulacra_keys() {
+        assert_eq!(ALLOWED_DECISION_KEYS.len(), 19);
         for key in [
             "id",
             "character_id",
@@ -108,6 +108,7 @@ mod tests {
             "appraisal",
             "experience",
             "activity",
+            "behavior",
             "goal_events",
             "motivation_events",
             "plans",
@@ -120,7 +121,7 @@ mod tests {
         ] {
             assert!(
                 ALLOWED_DECISION_KEYS.contains(&key),
-                "missing expected Golem key: {key}"
+                "missing expected Simulacra key: {key}"
             );
         }
     }
@@ -271,7 +272,7 @@ mod tests {
 
     #[test]
     fn validates_somatic_regions_and_somatic_map() {
-        assert_eq!(SOMATIC_REGION_ZONES.len(), 75);
+        assert_eq!(SOMATIC_REGION_ZONES.len(), 76);
         assert!(is_valid_somatic_region("skin"));
         assert!(is_valid_somatic_region("whole_body"));
         assert!(is_valid_somatic_region("left_hand"));

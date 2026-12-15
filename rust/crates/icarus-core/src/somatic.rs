@@ -1,4 +1,4 @@
-//! Authoritative somatic regions and body-stimulus fields for Golem.
+//! Authoritative somatic regions and body-stimulus fields for Simulacra.
 //!
 //! Mirrors `../Simulacra/scripts/golem_somatic.py` and `BODY_STIMULUS_FIELDS` in
 //! `../Simulacra/scripts/golem_loop_modules/lifecycle.py`.
@@ -21,14 +21,22 @@ pub const BODY_STIMULUS_FIELDS: &[&str] = &[
     "somatic_map",
     "emotions",
     "physical_pleasure",
+    "social_comfort",
+    "playful_stimulation",
+    "visceral_comfort",
     "sexual_pleasure",
     "sexual_arousal",
+    "tactile_contact",
+    "thermal_contact",
+    "musculoskeletal_soreness",
+    "ocular_fatigue",
+    "headache",
 ];
 
 /// Global somatic locations accepted without laterality prefixes.
 pub const SPECIAL_SOMATIC_REGIONS: &[&str] = &["skin", "whole_body"];
 
-/// All 75 anatomical regions and their six-zone mapping from `golem_somatic.REGION_ZONE`.
+/// All 76 anatomical regions and their six-zone mapping from `golem_somatic.REGION_ZONE`.
 pub const SOMATIC_REGION_ZONES: &[(&str, &str)] = &[
     // Z1_Cranial_Ocular (16)
     ("scalp", "Z1_Cranial_Ocular"),
@@ -52,7 +60,7 @@ pub const SOMATIC_REGION_ZONES: &[(&str, &str)] = &[
     ("nape", "Z2_Vocal_Cervical"),
     ("throat", "Z2_Vocal_Cervical"),
     ("larynx", "Z2_Vocal_Cervical"),
-    // Z3_Thoracic_Respiratory (12)
+    // Z3_Thoracic_Respiratory (13)
     ("chest", "Z3_Thoracic_Respiratory"),
     ("breast", "Z3_Thoracic_Respiratory"),
     ("nipple", "Z3_Thoracic_Respiratory"),
@@ -65,6 +73,7 @@ pub const SOMATIC_REGION_ZONES: &[(&str, &str)] = &[
     ("diaphragm", "Z3_Thoracic_Respiratory"),
     ("shoulder_blade", "Z3_Thoracic_Respiratory"),
     ("upper_back", "Z3_Thoracic_Respiratory"),
+    ("back", "Z3_Thoracic_Respiratory"),
     // Z4_Abdominal_Visceral (7)
     ("abdomen", "Z4_Abdominal_Visceral"),
     ("lower_abdomen", "Z4_Abdominal_Visceral"),

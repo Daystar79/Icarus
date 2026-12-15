@@ -1,6 +1,6 @@
 # Icarus — Agent Guidelines & Workstream Map
 
-This repository is **Icarus**: the SLM, Persistent Loop, and Rust portable runtime layer that binds **Simulacra / Golem** to a local Small Language Model so persistent virtual people are not limited to cloud LLMs and can travel with their people.
+This repository is **Icarus**: the SLM, Persistent Loop, and Rust portable runtime layer that binds **Simulacra** to a local Small Language Model so persistent virtual people are not limited to cloud LLMs and can travel with their people.
 
 Different pieces of Icarus may be assigned to different AI agents. Follow the boundaries, contracts, and verification rules below so parallel workstreams integrate cleanly.
 
@@ -8,8 +8,8 @@ Different pieces of Icarus may be assigned to different AI agents. Follow the bo
 
 ## 1. Architectural Boundaries (Read First)
 
-- **Simulacra / Golem is external and authoritative.** It lives at `../Simulacra` (configurable via `SIMULACRA_PATH`). **Do not copy Simulacra into Icarus**, and **do not modify `../Simulacra`** unless explicitly instructed.
-- **Mind-body separation:** Golem deterministically computes elapsed time, physiology, autonomic responses, memory recall, and cues. The SLM (`decide(request)`) **never invents physiological numbers** — it reads the pending request and returns a valid `golem_loop.resolve()` JSON decision.
+- **Simulacra is external and authoritative.** It lives at `../Simulacra` (configurable via `SIMULACRA_PATH`). **Do not copy Simulacra into Icarus**, and **do not modify `../Simulacra`** unless explicitly instructed.
+- **Mind-body separation:** Simulacra deterministically computes elapsed time, physiology (including the seven regulatory hormones), autonomic responses, memory recall, and cues. The SLM (`decide(request)`) **never invents physiological numbers** — it reads the pending request and returns a valid Simulacra `resolve()` JSON decision.
 - **Target SLM:** Uncensored `mistralai/Ministral-3-3B-Base-2512` (pre-RLHF base model, Apache 2.0). Local base weights live outside Git at `../CustomModel/base_model/Ministral-3-3B-Base/` and ROCm `llama.cpp` at `../CustomModel/llama.cpp/` (override with `LLAMA_CPP_DIR`).
 - **Two-tier model architecture (cast-agnostic base + optional per-character LoRA):**
   - **Tier 1 — Shared Icarus Base (`icarus-base-q4_k_m.gguf`):** Trained *strictly* on synthetic adult characters (e.g. Grok-generated Golem sessions) + clean Stage 0 replay. **Never include canonical cast logs/databases** (e.g., Talia, Selene, or book characters) in the shared base training set so no single character's voice or memories bleed into other cards.
@@ -33,13 +33,14 @@ When assigned a task, stay scoped to your workstream's files and respect the int
 
 ## 3. Non-Negotiable Contracts & Invariants
 
-1. **`golem_loop.resolve()` contract:**
-   - Every decision JSON must include `"id"` matching `request["event"]["id"]`.
-   - Allowed keys: `id`, `character_id`, `action`, `outcome`, `reply`, `appraisal`, `experience`, `activity`, `goal_events`, `motivation_events`, `plans`, `learning`, `remember`, `dialect`, `dream`, `notebook`.
+1. **Simulacra `resolve()` contract (19 keys):**
+   - Every decision JSON must include `"id"` matching `request["event"]["id"]` and `"body_check"` (`{"ate": bool, "slept": bool, "sensation": "none"|"felt"}`).
+   - Allowed keys: `id`, `character_id`, `action`, `outcome`, `reply`, `body_check`, `appraisal`, `experience`, `activity`, `behavior`, `goal_events`, `motivation_events`, `plans`, `learning`, `remember`, `dialect`, `dream`, `notebook`, `need_deferral`.
    - `appraisal` values must be in `0..100` for keys `interest`, `attraction`, `disgust`, `unease`, `uncertainty`.
    - `activity.op` must be one of `start`, `complete`, `extend`, `interrupt`, `resume`.
+   - `behavior.choice` (when present) must be one of `select`, `continue`, `interrupt`, `refuse`, `defer`, `withdraw`, `propose`, `inactive`; never emit `reply` on `behavior_timer` turns.
 2. **Optional `[THINK]...[/THINK]`:** Only allowed at the very start of an assistant turn before raw JSON. Never emit `<think>`, `[INST]`, `[/INST]`, `[SYSTEM_PROMPT]`, `<s>`, or `</s>` inside content.
-3. **Zero jargon or card-copy leaks in `reply`:** Never leak Simulacra/Golem internals (`polyvagal`, `Z1`–`Z6`, `reactive`, `deliberative`, `mask_strain`, raw numeric scores) or copy 8+ consecutive words from descriptive card fields.
+3. **Zero jargon or card-copy leaks in `reply`:** Never leak Simulacra internals (`polyvagal`, `Z1`–`Z6`, `reactive`, `deliberative`, `mask_strain`, raw numeric scores, or regulatory hormone names `adrenaline`, `dopamine`, `serotonin`, `oxytocin`, `vasopressin`, `endorphins`, `melatonin`, `cortisol`) or copy 8+ consecutive words from descriptive card fields. Format live replies with optional separate `*...*` opening lines before dialogue.
 4. **Adult roleplay safety invariant:** All adult/romantic roleplay characters must be consenting fictional adults (`age >= 21`, `canon_adult: true`). Never involve minors in romantic/sexual contexts; refuse age-down requests in character voice.
 5. **Never commit large or private artifacts:** Model weights (`*.gguf`, `*.safetensors`, `*.bin`, `checkpoints/`, `merged_model/`), character runtime databases (`*.sqlite3`, `runtime/`), `.env` secrets, and `rust/target/` must stay untracked (see `.gitignore`).
 

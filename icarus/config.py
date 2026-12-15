@@ -1,4 +1,4 @@
-"""Configuration for the Icarus SLM + Golem persistent host."""
+"""Configuration for the Icarus SLM + Simulacra persistent host."""
 
 from __future__ import annotations
 
@@ -57,6 +57,9 @@ class IcarusConfig:
     )
     use_grammar: bool = field(
         default_factory=lambda: os.environ.get("ICARUS_USE_GRAMMAR", "0") == "1"
+    )
+    check_repetition: bool = field(
+        default_factory=lambda: os.environ.get("ICARUS_CHECK_REPETITION", "0") == "1"
     )
     grammar_path: Optional[Path] = field(
         default_factory=lambda: Path(__file__).resolve().parent / "gbnf" / "golem_decision.gbnf"

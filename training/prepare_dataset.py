@@ -2,7 +2,7 @@
 """
 prepare_dataset.py — Ingestion, Validation, and Mixing Pipeline for Ministral 3 3B
 ================================================================================
-Validates Simulacra/Golem simulation data (`sim_decide` and `sim_render_chat`),
+Validates Simulacra simulation data (`sim_decide` and `sim_render_chat`),
 mixes in Stage 0 general conversational replay (to prevent base model collapse),
 and produces train/validation splits ready for LoRA / SFT training.
 """
@@ -47,6 +47,26 @@ BANNED_PROSE_JARGON = [
     r"\bdefense_posture\b",
     r"\brelational_momentum\b",
     r"\bpsychosomatic\b",
+    r"\badrenaline\b",
+    r"\bdopamine\b",
+    r"\bserotonin\b",
+    r"\boxytocin\b",
+    r"\bvasopressin\b",
+    r"\bendorphins\b",
+    r"\bmelatonin\b",
+    r"\bcortisol\b",
+    r"\bendocrine\b",
+    r"\bautonomic\b",
+    r"\bocular fatigue\b",
+    r"\bocular strain\b",
+    r"\bsleep debt\b",
+    r"\bsocial comfort\b",
+    r"\bvisceral comfort\b",
+    r"\bplayful stimulation\b",
+    r"\bperipheral perfusion\b",
+    r"\bpostural bracing\b",
+    r"\bregister shift\b",
+    r"\benergy expenditure\b",
 ]
 
 SYSTEM_TERMS = (
@@ -115,9 +135,11 @@ ALLOWED_DECISION_KEYS = {
     "action",
     "outcome",
     "reply",
+    "body_check",
     "appraisal",
     "experience",
     "activity",
+    "behavior",
     "goal_events",
     "motivation_events",
     "plans",
@@ -126,6 +148,7 @@ ALLOWED_DECISION_KEYS = {
     "dialect",
     "dream",
     "notebook",
+    "need_deferral",
 }
 
 VALID_ACTIVITY_OPS = {"start", "complete", "extend", "interrupt", "resume"}

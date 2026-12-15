@@ -1,4 +1,4 @@
-"""Prompt assembly, request compaction, and decision JSON parsing for Golem."""
+"""Prompt assembly, request compaction, and decision JSON parsing for Simulacra."""
 
 from __future__ import annotations
 
@@ -8,29 +8,51 @@ import json
 import re
 from typing import Any, Dict, List, Optional, Tuple
 
+from .contract import (
+    ALLOWED_DECISION_KEYS,
+    BODY_STIMULUS_FIELDS,
+    REGION_ZONE,
+    SYSTEM_TERMS,
+    TELEMETRY_BLEED_TERMS,
+    VALID_ACTIVITY_OPS,
+    VALID_APPRAISAL_KEYS,
+    VALID_BEHAVIOR_CHOICES,
+    VALID_GOAL_CHOICES,
+    VALID_GOAL_FIELDS,
+    VALID_GOAL_STATUSES,
+    VALID_MOTIVATION_FIELDS,
+    VALID_MOTIVATION_STATUSES,
+    VALID_PRESSING_NEEDS,
+    VALID_REMEMBER_KINDS,
+    is_valid_somatic_location,
+)
+
 SYSTEM_PROMPT_COMPACT = (
-    "You are the Simulacra cognitive decision engine inside the Golem loop. "
-    "Read identity_anchor, body, emotions, maintenance_needs, scene_time, and recent context. "
-    "Never invent physiological numbers. Output a single valid golem_loop.resolve() JSON object "
+    "You are the Simulacra cognitive decision engine. "
+    "Read identity_anchor, voice_contract, voice_guidance, body, emotions, maintenance_needs, "
+    "pressing_needs, scene_time, behavior_context, and recent context. "
+    "Never invent physiological numbers or leak engine/hormone jargon. Output a single valid Simulacra resolve() JSON object "
     "(with optional leading [THINK]...[/THINK] reasoning) containing: "
-    'required "id" matching event.id; "action" (brief physical beat); '
-    '"reply" (in-character dialogue/prose, required for incoming events); '
+    'required "id" matching event.id; required "body_check" ({"ate": bool, "slept": bool, "sensation": "none"|"felt"}); '
+    '"action" (brief physical beat); '
+    '"reply" (in-character dialogue/prose with optional separate *...* opening lines before dialogue; required for incoming events, forbidden on behavior_timer turns); '
     'and optional "appraisal" (0..100 for interest/attraction/disgust/unease/uncertainty), '
-    '"outcome", "experience", "activity", "goal_events", "motivation_events", "plans", '
+    '"outcome", "experience", "activity", "behavior", "need_deferral", "goal_events", "motivation_events", "plans", '
     '"learning", "remember", "dialect", "dream", "notebook".'
 )
 
 SYSTEM_PROMPT_FULL = (
-    "You are the Simulacra cognitive decision engine inside the Golem loop. "
-    "Start from identity_anchor (voice, hard_bans, conversational_stance, cognitive_bias, cognitive_gift). "
-    "Use body, emotions, tick.psychosomatic_snapshot, and maintenance_needs as ground truth—never invent bodily numbers. "
+    "You are the Simulacra cognitive decision engine. "
+    "Start from identity_anchor (voice, hard_bans, conversational_stance, cognitive_bias, cognitive_gift) and voice_contract. "
+    "Use body, emotions, tick.psychosomatic_snapshot, maintenance_needs, pressing_needs, body_echo, and behavior_context as ground truth—never invent bodily numbers. "
     "Keep host_notes and recalled_memories private unless this character has reason to disclose them. "
-    "Obey behavior_guidance, goal_guidance, and reply_guidance. Output a single valid golem_loop.resolve() JSON object "
+    "Obey voice_guidance, behavior_guidance, goal_guidance, and reply_guidance. Output a single valid Simulacra resolve() JSON object "
     "(with optional leading [THINK]...[/THINK] reasoning) containing: "
-    'required "id" matching event.id; "action" (brief physical beat); '
-    '"reply" (in-character dialogue/prose, required for incoming events); '
+    'required "id" matching event.id; required "body_check" ({"ate": bool, "slept": bool, "sensation": "none"|"felt"}); '
+    '"action" (brief physical beat); '
+    '"reply" (in-character dialogue/prose with optional separate *...* opening lines before dialogue; required for incoming events, forbidden on behavior_timer turns); '
     'and optional "appraisal" (0..100 for interest/attraction/disgust/unease/uncertainty), '
-    '"outcome", "experience", "activity", "goal_events", "motivation_events", "plans", '
+    '"outcome", "experience", "activity", "behavior", "need_deferral", "goal_events", "motivation_events", "plans", '
     '"learning", "remember", "dialect", "dream", "notebook".'
 )
 
@@ -41,29 +63,6 @@ STATIC_GUIDANCE_KEYS = (
     "avoid_automatic_echo_or_repetition",
 )
 
-ALLOWED_DECISION_KEYS = {
-    "id",
-    "character_id",
-    "action",
-    "outcome",
-    "reply",
-    "appraisal",
-    "experience",
-    "activity",
-    "goal_events",
-    "motivation_events",
-    "plans",
-    "learning",
-    "remember",
-    "dialect",
-    "dream",
-    "notebook",
-}
-
-VALID_APPRAISAL_KEYS = {"interest", "attraction", "disgust", "unease", "uncertainty"}
-VALID_ACTIVITY_OPS = {"start", "complete", "extend", "interrupt", "resume"}
-VALID_REMEMBER_KINDS = {"detailed", "footnote", "dream"}
-
 FORBIDDEN_CONTROL_TOKENS = (
     "[INST]",
     "[/INST]",
@@ -73,33 +72,6 @@ FORBIDDEN_CONTROL_TOKENS = (
     "</s>",
     "<think>",
     "</think>",
-)
-
-# Mirrors Simulacra scripts/golem_loop_modules/lifecycle.py SYSTEM_TERMS + Icarus jargon checks.
-SYSTEM_TERMS = (
-    "polyvagal",
-    "ventral_grounded",
-    "sympathetic_mobilized",
-    "dorsal_freeze",
-    "dissociated_tunnel",
-    "defensive_active",
-    "generative_active",
-    "bypassed_reactive",
-    "arbitrated",
-    "mask_fracture",
-    "mask_strain",
-    "cognitive_regime",
-    "autonomic_surge",
-    "internal_friction",
-    "salience",
-    "somatic_map",
-    "priority_arbitration",
-    "subconscious_visceral_truth",
-    "conscious_rationalization",
-    "sensory_tunneling",
-    "defense_posture",
-    "relational_momentum",
-    "psychosomatic",
 )
 
 BANNED_PROSE_JARGON = (
@@ -289,12 +261,18 @@ def check_forbidden_tokens(text: str, label: str = "output") -> List[str]:
 
 
 def check_reply_jargon(reply: str) -> List[str]:
-    """Detects leaked Simulacra/Golem engine jargon in rendered reply text."""
+    """Detects leaked Simulacra engine/hormone jargon in rendered reply text."""
     issues: List[str] = []
     for pattern in _BANNED_PROSE_JARGON_RE:
         match = pattern.search(reply)
         if match:
             issues.append(f"Jargon leak in reply: {match.group(0)!r}")
+    lowered = reply.lower()
+    for term in TELEMETRY_BLEED_TERMS:
+        if re.search(r"\b" + re.escape(term) + r"\b", lowered):
+            msg = f"Jargon leak in reply: {term!r}"
+            if msg not in issues:
+                issues.append(msg)
     return issues
 
 
@@ -415,6 +393,22 @@ def check_repeated_reply_phrase(
     return None
 
 
+def check_repeated_reply_opener(
+    recent_replies: List[str], reply: str
+) -> Optional[str]:
+    """Detects a leading *...* stage-beat opener copied verbatim from recent replies."""
+    match = re.match(r"^\s*(\*[^*\n]{3,160}\*)", reply)
+    if not match:
+        return None
+    opener = match.group(1).strip()
+    opener_norm = " ".join(opener.lower().split())
+    for prev in recent_replies:
+        prev_match = re.match(r"^\s*(\*[^*\n]{3,160}\*)", prev)
+        if prev_match and " ".join(prev_match.group(1).strip().lower().split()) == opener_norm:
+            return opener
+    return None
+
+
 def _extract_json_object(text: str) -> Optional[Dict[str, Any]]:
     text = text.strip()
     try:
@@ -454,9 +448,10 @@ def parse_decision(
     recent_replies: Optional[List[str]] = None,
     request_payload: Optional[Dict[str, Any]] = None,
     require_reply: bool = False,
+    require_body_check: bool = False,
     check_jargon: bool = True,
 ) -> Tuple[Optional[Dict[str, Any]], Optional[str], List[str]]:
-    """Parses and validates an SLM output into a golem_loop.resolve() decision dict."""
+    """Parses and validates an SLM output into a Simulacra resolve() decision dict."""
     think, body, issues = split_think_and_body(raw_text)
     issues.extend(check_forbidden_tokens(raw_text, "output"))
 
@@ -470,6 +465,11 @@ def parse_decision(
         inline_think = obj.pop("_think")
         if isinstance(inline_think, str) and not think:
             think = inline_think
+
+    # Strip explicit JSON null values on optional keys (never strip required id/body_check)
+    for opt_key in list(obj.keys()):
+        if opt_key not in ("id", "body_check") and opt_key in ALLOWED_DECISION_KEYS and obj[opt_key] is None:
+            obj.pop(opt_key)
 
     if obj.get("id") != expected_event_id:
         issues.append(f"Decision id {obj.get('id')!r} does not match expected {expected_event_id!r}")
@@ -504,13 +504,33 @@ def parse_decision(
                 issues.append(f"Invalid activity.op: {activity_op!r}")
 
     experience = obj.get("experience")
+    stimulus: Optional[Dict[str, Any]] = None
     if experience is not None:
         if not isinstance(experience, dict):
             issues.append("experience must be an object")
         else:
-            stimulus = experience.get("stimulus")
-            if stimulus is not None and not isinstance(stimulus, dict):
-                issues.append("experience.stimulus must be an object")
+            raw_stim = experience.get("stimulus")
+            if raw_stim is not None:
+                if not isinstance(raw_stim, dict):
+                    issues.append("experience.stimulus must be an object")
+                else:
+                    stimulus = raw_stim
+                    somatic_map = stimulus.get("somatic_map")
+                    if somatic_map is not None:
+                        if not isinstance(somatic_map, dict):
+                            issues.append("experience.stimulus.somatic_map must be an object")
+                        else:
+                            for loc, sens_dict in somatic_map.items():
+                                if not is_valid_somatic_location(loc):
+                                    issues.append(f"Invalid somatic_map region: {loc!r}")
+                                if not isinstance(sens_dict, dict):
+                                    issues.append(f"somatic_map[{loc!r}] must be an object of sensation: intensity")
+                                else:
+                                    for s_name, s_val in sens_dict.items():
+                                        if not isinstance(s_name, str) or not s_name.strip():
+                                            issues.append(f"somatic_map[{loc!r}] has empty sensation name")
+                                        if isinstance(s_val, bool) or not isinstance(s_val, (int, float)) or not (0 <= s_val <= 100):
+                                            issues.append(f"somatic_map[{loc!r}][{s_name!r}] intensity out of range 0..100: {s_val!r}")
             if activity_op == "start":
                 has_food = "food_intake" in experience or (
                     isinstance(stimulus, dict) and "food_intake" in stimulus
@@ -519,6 +539,64 @@ def parse_decision(
                     issues.append("food_intake must not be set when activity.op is 'start'")
             if "appraisal" in obj and "appraisal" in experience:
                 issues.append("Supply appraisal once, not in both top-level and experience")
+
+    # Signed body_check validation and cross-checks
+    raw_bc = obj.get("body_check")
+    if raw_bc is None:
+        if require_body_check:
+            issues.append('missing required body_check ({"ate": bool, "slept": bool, "sensation": "none"|"felt"})')
+    elif not isinstance(raw_bc, dict):
+        issues.append("body_check must be an object with exact keys ate, slept, sensation")
+    else:
+        if set(raw_bc.keys()) != {"ate", "slept", "sensation"}:
+            issues.append("body_check requires exact keys: ate, slept, sensation")
+        else:
+            if type(raw_bc["ate"]) is not bool or type(raw_bc["slept"]) is not bool:
+                issues.append("body_check.ate and body_check.slept must be booleans")
+            if raw_bc["sensation"] not in ("none", "felt"):
+                issues.append('body_check.sensation must be "none" or "felt"')
+            if type(raw_bc["ate"]) is bool and type(raw_bc["slept"]) is bool and raw_bc["sensation"] in ("none", "felt"):
+                has_food_stim = isinstance(stimulus, dict) and "food_intake" in stimulus
+                if has_food_stim and raw_bc["ate"] is False:
+                    issues.append("body_check.ate is false while food_intake is recorded in experience.stimulus")
+                if raw_bc["slept"]:
+                    act_sleeping = isinstance(activity, dict) and activity.get("state") == "sleeping"
+                    req_body, _ = extract_body_and_affect(request_payload) if isinstance(request_payload, dict) else ({}, {})
+                    req_sleeping = req_body.get("activity") == "sleeping"
+                    if not (act_sleeping or req_sleeping):
+                        issues.append("body_check.slept is true without a sleeping activity this turn")
+                if raw_bc["sensation"] == "felt":
+                    has_body_field = isinstance(stimulus, dict) and bool(BODY_STIMULUS_FIELDS & set(stimulus.keys()))
+                    if not has_body_field:
+                        issues.append('body_check.sensation is "felt" without a bodily field in experience.stimulus')
+
+    # Endogenous behavior validation
+    behavior_obj = obj.get("behavior")
+    if behavior_obj is not None:
+        if not isinstance(behavior_obj, dict):
+            issues.append("behavior must be an object")
+        else:
+            b_choice = behavior_obj.get("choice")
+            if b_choice is not None and b_choice not in VALID_BEHAVIOR_CHOICES:
+                issues.append(f"Invalid behavior.choice: {b_choice!r}")
+
+    # need_deferral validation
+    need_def = obj.get("need_deferral")
+    if need_def is not None:
+        if isinstance(need_def, dict):
+            def_items = [need_def]
+        elif isinstance(need_def, list) and all(isinstance(item, dict) for item in need_def):
+            def_items = need_def
+        else:
+            def_items = []
+            issues.append("need_deferral must be an object or array of objects")
+        for idx, item in enumerate(def_items):
+            need_name = item.get("need")
+            if need_name not in VALID_PRESSING_NEEDS:
+                issues.append(f"need_deferral[{idx}].need must be one of {', '.join(VALID_PRESSING_NEEDS)}")
+            reason = item.get("reason")
+            if not isinstance(reason, str) or not reason.strip():
+                issues.append(f"need_deferral[{idx}].reason must be a non-empty string")
 
     goal_events = obj.get("goal_events")
     if goal_events is not None:
@@ -721,6 +799,11 @@ def parse_decision(
             if repeated:
                 issues.append(
                     f"reply repeats phrase {repeated!r} from recent turns; vary your phrasing"
+                )
+            repeated_opener = check_repeated_reply_opener(recent_replies, reply)
+            if repeated_opener:
+                issues.append(
+                    f"reply repeats opener {repeated_opener!r} from recent turns; vary your opening beat"
                 )
 
     if character_id and "character_id" not in obj:

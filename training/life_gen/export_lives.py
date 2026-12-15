@@ -16,6 +16,7 @@ import os
 import random
 import sqlite3
 import sys
+import zlib
 from collections import Counter
 from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional, Sequence, Tuple
@@ -33,20 +34,22 @@ DEFAULT_SIMULACRA_DIR = Path(
 )
 
 SYSTEM_PROMPT_COMPACT = (
-    "You are the Simulacra cognitive decision engine inside the Golem loop. "
-    "Read identity_anchor, body, emotions, maintenance_needs, scene_time, recalled_memories, "
-    "relationship_state, and recent context. Never invent physiological numbers. "
-    "Output a single valid golem_loop.resolve() JSON object matching event.id "
-    "(with optional leading [THINK]...[/THINK] reasoning)."
+    "You are the Simulacra cognitive decision engine. "
+    "Read identity_anchor, voice_contract, voice_guidance, body, emotions, maintenance_needs, "
+    "pressing_needs, scene_time, recalled_memories, relationship_state, behavior_context, and recent context. "
+    "Never invent physiological numbers or leak engine/hormone jargon. "
+    "Output a single valid Simulacra resolve() JSON object matching event.id with required body_check "
+    "(and optional leading [THINK]...[/THINK] reasoning)."
 )
 
 SYSTEM_PROMPT_FULL = (
-    "You are the Simulacra cognitive decision engine inside the Golem loop. "
-    "Start from identity_anchor (voice, hard_bans, conversational_stance, cognitive_bias, cognitive_gift). "
-    "Use body, emotions, maintenance_needs, pressing_needs, body_echo, recalled_memories, and recent as ground truth—never invent bodily numbers. "
+    "You are the Simulacra cognitive decision engine. "
+    "Start from identity_anchor (voice, hard_bans, conversational_stance, cognitive_bias, cognitive_gift) and voice_contract. "
+    "Use body, emotions, maintenance_needs, pressing_needs, body_echo, recalled_memories, behavior_context, and recent as ground truth—never invent bodily numbers. "
     "Keep host_notes and recalled_memories private unless this character has reason to disclose them. "
-    "Obey behavior_guidance, goal_guidance, and reply_guidance. Output a single valid golem_loop.resolve() JSON object "
-    "matching event.id (with optional leading [THINK]...[/THINK] reasoning)."
+    "Obey voice_guidance, behavior_guidance, goal_guidance, and reply_guidance; format live replies with optional separate *...* opening lines before dialogue. "
+    "Output a single valid Simulacra resolve() JSON object matching event.id with required body_check "
+    "(and optional leading [THINK]...[/THINK] reasoning)."
 )
 
 STATIC_GUIDANCE_KEYS = (
@@ -138,19 +141,40 @@ def export_life_runs(
             conn = sqlite3.connect(f"file:{db_path}?mode=ro", uri=True)
             conn.row_factory = sqlite3.Row
             try:
-                rows = conn.execute(
-                    "SELECT id, request, decision FROM events "
-                    "WHERE status = 'resolved' AND request IS NOT NULL AND decision IS NOT NULL "
-                    "ORDER BY due, rowid"
-                ).fetchall()
+                has_archive = (
+                    conn.execute(
+                        "SELECT 1 FROM sqlite_master WHERE type='table' AND name='request_archive'"
+                    ).fetchone()
+                    is not None
+                )
+                if has_archive:
+                    rows = conn.execute(
+                        "SELECT e.id, e.request, a.compressed AS archived_request, e.decision "
+                        "FROM events e "
+                        "LEFT JOIN request_archive a ON a.event_id = e.id "
+                        "WHERE e.status = 'resolved' AND (a.compressed IS NOT NULL OR e.request IS NOT NULL) "
+                        "AND e.decision IS NOT NULL "
+                        "ORDER BY e.due, e.rowid"
+                    ).fetchall()
+                else:
+                    rows = conn.execute(
+                        "SELECT id, request, NULL AS archived_request, decision FROM events "
+                        "WHERE status = 'resolved' AND request IS NOT NULL AND decision IS NOT NULL "
+                        "ORDER BY due, rowid"
+                    ).fetchall()
             finally:
                 conn.close()
 
             for row in rows:
                 try:
-                    req = json.loads(row["request"])
+                    archived = row["archived_request"]
+                    if archived is not None:
+                        raw_req = zlib.decompress(archived).decode("utf-8")
+                    else:
+                        raw_req = row["request"]
+                    req = json.loads(raw_req)
                     dec = json.loads(row["decision"])
-                except json.JSONDecodeError:
+                except (json.JSONDecodeError, zlib.error, UnicodeDecodeError):
                     continue
                 if not isinstance(req, dict) or not isinstance(dec, dict):
                     continue
@@ -183,7 +207,18 @@ def export_life_runs(
                 user_content = json.dumps(user_req, ensure_ascii=False)
                 req_lengths.append(len(user_content))
                 kind_counts[event_kind] += 1
-                for k in ("reply", "experience", "activity", "remember", "dream", "notebook", "goal_events", "appraisal"):
+                for k in (
+                    "reply",
+                    "experience",
+                    "activity",
+                    "behavior",
+                    "need_deferral",
+                    "remember",
+                    "dream",
+                    "notebook",
+                    "goal_events",
+                    "appraisal",
+                ):
                     if k in dec and dec[k]:
                         field_counts[k] += 1
                 bc = dec.get("body_check")

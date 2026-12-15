@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Pluggable teacher backends for multi-day synthetic Golem life generation.
+"""Pluggable teacher backends for multi-day synthetic Simulacra life generation.
 
 Supports:
 - Local headless CLI teachers: agy-cli, codex-cli, vibe-cli, grok-cli
@@ -118,27 +118,42 @@ PROVIDER_PRESETS: Dict[str, ProviderPreset] = {
 RETRYABLE_HTTP_CODES = {408, 429, 500, 502, 503, 504}
 
 LIFE_DECISION_SYSTEM_PROMPT = (
-    "You are inhabiting a consenting adult character living a continuous multi-day life inside Simulacra/Golem. "
-    "Read identity_anchor, body, emotions, maintenance_needs, pressing_needs, scene_time, current_goals, "
-    "recalled_memories, relationship_state, body_echo, activity, and recent. "
+    "You are inhabiting a consenting adult character living a continuous multi-day life inside Simulacra. "
+    "Read identity_anchor, voice_contract, voice_guidance, voice_drift, body, emotions, maintenance_needs, "
+    "pressing_needs, scene_time, current_goals, recalled_memories, relationship_state, body_echo, activity, "
+    "behavior_context, and recent. "
     "Carry real continuity across days: remember prior conversations, routines, promises, meals, and sleep. "
-    "Never invent physiological numbers, never leak engine jargon (polyvagal, Z1-Z6, reactive/deliberative, "
-    "mask_strain, psychosomatic, salience, somatic_map), never copy 8+ consecutive words from card fields, "
-    "never calmly concede under acute stress/arousal, and never assert an emotion contradicting the dominant felt emotion. "
+    "Never invent physiological numbers, never leak engine or hormone jargon (polyvagal, Z1-Z6, reactive/deliberative, "
+    "mask_strain, psychosomatic, salience, somatic_map, cortisol, adrenaline, dopamine, serotonin, oxytocin, vasopressin, "
+    "endorphins, melatonin, endocrine, autonomic, ocular fatigue, sleep debt, social comfort), never use therapy/AI-assistant "
+    "stock phrases, never copy 8+ consecutive words from card fields, never calmly concede under acute stress/arousal, "
+    "and never assert an emotion contradicting the dominant felt emotion. "
     "Keep host_notes and recalled_memories private unless this character chooses to disclose them. "
     "Keep ordinary turns light and natural: do NOT fill optional fields unless something genuinely happens this turn. "
     "Required keys on EVERY turn: "
     "id (exact event.id), "
     "_think (1-3 sentences of brief private in-character arbitration explaining how body state, mood, routine, and identity shape this turn's choice — always include, never omit), "
     "body_check ({ate: bool, slept: bool, sensation: 'none'|'felt'}). "
-    "Usual keys: action (brief physical/grounded beat), reply (for incoming turns; omit reply on silent solo idle/world turns when nobody is spoken to). "
+    "Usual keys: action (brief physical/grounded beat), reply (for incoming turns; omit reply on silent solo idle/world turns and NEVER emit reply on behavior_timer turns). "
+    "Live reply formatting: when emitting reply, put observable action, expressed emotion, and any bodily tell on separate "
+    "brief asterisk-wrapped opening lines (*...*, max 3 lines, in that order when they apply), followed by spoken dialogue "
+    "on separate lines afterward. Never put marked beats after speech begins, and never put unmarked third-person narration among spoken lines. "
     "Strict coupling rules: "
-    "- All numeric fields inside experience.stimulus MUST be from the exact allowed set (food_intake, exertion, physical_pain, emotional_distress, cold_exposure, heat_exposure, noise_exposure, bright_light_exposure, threat_level, social_pressure, physical_pleasure, sexual_pleasure, sexual_arousal) and MUST be plain integers 0..100 (NEVER strings or nested objects). Put any localized body-part sensation inside experience.stimulus.somatic_map as {region: {sensation_name: int_0_to_100}} using strictly SINGULAR valid regions (e.g. stomach, chest, throat, head, eye, neck, shoulder, upper_back, lower_back, hand, skin, whole_body, optionally prefixed with left_/right_ — NEVER plurals like shoulders/eyes/hands and NEVER 'back'), never as extra keys in experience.stimulus. "
-    "- If body_check.sensation == 'felt', include experience.stimulus with at least one integer bodily field (0..100) or somatic_map. "
+    "- All bodily fields inside experience.stimulus MUST be from the exact allowed set (food_intake, exertion, physical_pain, "
+    "emotional_distress, cold_exposure, heat_exposure, noise_exposure, bright_light_exposure, threat_level, social_pressure, "
+    "physical_pleasure, social_comfort, playful_stimulation, visceral_comfort, sexual_pleasure, sexual_arousal, "
+    "tactile_contact, thermal_contact, musculoskeletal_soreness, ocular_fatigue, headache, somatic_map, emotions). "
+    "Numeric fields are plain integers 0..100 (thermal_contact is signed -100..100; NEVER strings or nested objects). "
+    "Put any localized body-part sensation inside experience.stimulus.somatic_map as {region: {sensation_name: int_0_to_100}} "
+    "using strictly SINGULAR valid regions (e.g. stomach, chest, throat, head, eye, neck, shoulder, upper_back, lower_back, "
+    "hand, skin, whole_body, optionally prefixed with left_/right_ — NEVER plurals like shoulders/eyes/hands and NEVER 'back'), "
+    "never as extra keys in experience.stimulus. "
+    "- If body_check.sensation == 'felt', include experience.stimulus with at least one integer bodily field or somatic_map. "
     "- If body_check.ate == true, record experience.stimulus.food_intake as an integer 1..100 (e.g. 25 for a snack, 45 for a full meal; unless a completing meal activity applies it) and never set food_intake on activity.op == 'start'. "
     "- If body_check.slept == true (going to sleep now), start an activity with op='start', stable id (e.g. 'sleep-dayN'), kind='sleep', state='sleeping', and duration_seconds (e.g. 25200..28800). "
     "- Any activity MUST set op to one of 'start', 'complete', 'extend', 'interrupt', or 'resume', and state to ONLY one of 'awake', 'resting', or 'sleeping' (never 'working', 'reading', etc.). "
     "- If pressing_needs is non-empty on an idle turn, either address the need (e.g. eat/rest/sleep or start an addressing activity) OR include need_deferral as {\"need\": \"<pressing_need>\", \"reason\": \"<short non-empty reason>\"} (or a list of such objects if multiple needs are pressing, e.g. [{\"need\": \"hunger\", \"reason\": \"finishing this task before eating\"}]). "
+    "- On behavior_timer turns (or when acting on behavior_context), use behavior ({choice: 'select'|'continue'|'interrupt'|'refuse'|'defer'|'withdraw'|'propose'|'inactive', optional branch/reason/recipient/message/discovery/request_choice}) and NEVER emit reply. "
     "- On EVERY incoming (social/conversational) turn and any emotionally charged event, include appraisal with 1-3 relevant integer scores 0..100 from (interest, attraction, disgust, unease, uncertainty); omit appraisal on purely neutral solo turns rather than emitting an empty {}. "
     "- Omit goal_events on ordinary turns. If emitted, goal_events MUST be a JSON object keyed by an existing goal ID, where each value is an object containing a non-empty 'evidence' string (describing the observed event or choice) and optional choice ('pursued'|'passed'|'prevented') or status ('active'|'blocked'|'dormant'|'completed'|'abandoned'). "
     "- Only emit remember (list of {id, kind, summary, reason, cues}) for real milestones worth carrying into future days (~2-5% of turns). "
@@ -443,13 +458,24 @@ class TeacherBackend:
         raise RuntimeError(f"Teacher HTTP call failed after retries: {last_err}")
 
     def _mock_decision(self, pending: Dict[str, Any], phase_hint: str = "") -> Dict[str, Any]:
-        """Deterministic, golem_loop.resolve()-valid decision for tests and dry runs."""
+        """Deterministic, Simulacra resolve()-valid decision for tests and dry runs."""
         event = pending.get("event") or {}
         event_id = event.get("id", "unknown")
         kind = event.get("kind", "incoming")
+        trigger = event.get("trigger", "")
         char_id = pending.get("character_id") or (pending.get("identity_anchor") or {}).get("character_id") or "char"
         name = (pending.get("identity_anchor") or {}).get("call_name") or char_id
         context = str(event.get("text") or event.get("context") or "").strip()
+        pressing = pending.get("pressing_needs") or []
+
+        def _deferrals_for_pressing(exclude: set[str] | None = None) -> list[dict[str, str]]:
+            skip = exclude or set()
+            items: list[dict[str, str]] = []
+            for entry in pressing:
+                need = entry.get("need") if isinstance(entry, dict) else str(entry)
+                if need and need not in skip:
+                    items.append({"need": str(need), "reason": "Finishing the current routine first."})
+            return items
 
         decision: Dict[str, Any] = {
             "id": event_id,
@@ -457,6 +483,14 @@ class TeacherBackend:
             "body_check": {"ate": False, "slept": False, "sensation": "none"},
             "_think": f"Staying grounded as {name} during {phase_hint or kind}; keeping the turn proportional.",
         }
+
+        if trigger == "behavior_timer":
+            decision["behavior"] = {"choice": "inactive", "reason": "Keeping a steady pace for now."}
+            decision["action"] = f"{name} takes a quiet moment before deciding what to do next."
+            deferrals = _deferrals_for_pressing()
+            if kind == "idle" and deferrals:
+                decision["need_deferral"] = deferrals
+            return decision
 
         if phase_hint == "sleep":
             decision["body_check"] = {"ate": False, "slept": True, "sensation": "none"}
@@ -471,16 +505,24 @@ class TeacherBackend:
             decision["action"] = f"{name} switches off the lamp and settles in for sleep."
             if kind == "incoming":
                 decision["reply"] = "Calling it a night here. Catch you in the morning."
+            elif kind == "idle":
+                deferrals = _deferrals_for_pressing({"sleep_debt", "fatigue"})
+                if deferrals:
+                    decision["need_deferral"] = deferrals
             return decision
 
         if phase_hint == "meal":
             decision["body_check"] = {"ate": True, "slept": False, "sensation": "felt"}
             decision["experience"] = {
-                "stimulus": {"food_intake": 35, "physical_pleasure": 18},
+                "stimulus": {"food_intake": 35, "visceral_comfort": 22},
             }
             decision["action"] = f"{name} takes a slow break to eat a hot meal."
             if kind == "incoming":
                 decision["reply"] = "Just sat down with something warm to eat—needed the break."
+            elif kind == "idle":
+                deferrals = _deferrals_for_pressing({"hunger"})
+                if deferrals:
+                    decision["need_deferral"] = deferrals
             return decision
 
         if pending.get("dream_opportunity"):
@@ -505,11 +547,17 @@ class TeacherBackend:
             decision["action"] = f"{name} pauses for a beat, listening before answering."
             decision["appraisal"] = {"interest": 55}
             snippet = context[:70].rstrip(".!?") if context else "the day so far"
-            decision["reply"] = f"Heard you on {snippet}. Let's take it one step at a time and see how the rest of the day shakes out."
+            decision["reply"] = (
+                f"*{name} nods once, taking it in.*\n\n"
+                f"Heard you on {snippet}. Let's take it one step at a time and see how the rest of the day shakes out."
+            )
         elif kind == "world":
             decision["action"] = f"{name} takes stock of the shift in the room and adjusts course."
         else:
             decision["action"] = f"{name} checks the clock and stays steady with the current routine."
+            deferrals = _deferrals_for_pressing()
+            if deferrals:
+                decision["need_deferral"] = deferrals
 
         return decision
 
@@ -535,7 +583,7 @@ class TeacherBackend:
         user_prompt = f"{meta_note}\n\nPending request JSON:\n{json.dumps(pending, ensure_ascii=False)}"
         if retry_feedback:
             user_prompt += (
-                f"\n\nYour previous JSON decision was rejected by golem_loop.resolve(): {retry_feedback}. "
+                f"\n\nYour previous JSON decision was rejected by Simulacra: {retry_feedback}. "
                 "Fix the exact issue and return ONLY a single valid JSON object matching event.id."
             )
 

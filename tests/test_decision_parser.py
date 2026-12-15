@@ -31,7 +31,7 @@ def _simulacra_scripts_dir() -> Path:
 
 
 class TestContractParityWithSimulacra(unittest.TestCase):
-    def test_allowed_decision_keys_exact_18(self):
+    def test_allowed_decision_keys_exact_19(self):
         expected = {
             "id",
             "character_id",
@@ -42,6 +42,7 @@ class TestContractParityWithSimulacra(unittest.TestCase):
             "appraisal",
             "experience",
             "activity",
+            "behavior",
             "goal_events",
             "motivation_events",
             "plans",
@@ -53,7 +54,7 @@ class TestContractParityWithSimulacra(unittest.TestCase):
             "need_deferral",
         }
         self.assertEqual(ALLOWED_DECISION_KEYS, expected)
-        self.assertEqual(len(ALLOWED_DECISION_KEYS), 18)
+        self.assertEqual(len(ALLOWED_DECISION_KEYS), 19)
 
     def test_gbnf_file_matches_contract_generator(self):
         gbnf_path = Path(__file__).resolve().parents[1] / "icarus" / "gbnf" / "golem_decision.gbnf"
@@ -72,7 +73,7 @@ class TestContractParityWithSimulacra(unittest.TestCase):
 
         self.assertEqual(BODY_STIMULUS_FIELDS, frozenset(lifecycle.BODY_STIMULUS_FIELDS))
         self.assertEqual(REGION_ZONE, golem_somatic.REGION_ZONE)
-        self.assertEqual(len(REGION_ZONE), 75)
+        self.assertEqual(len(REGION_ZONE), 76)
         self.assertEqual(SYSTEM_TERMS, lifecycle.SYSTEM_TERMS)
         self.assertEqual(set(VALID_PRESSING_NEEDS), set(lifecycle.PRESSING_NEED_BANDS.keys()))
         self.assertEqual(set(VALID_GOAL_FIELDS), set(goal_evolution.GOAL_FIELDS))
