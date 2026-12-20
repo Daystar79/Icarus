@@ -34,18 +34,21 @@ DEFAULT_SIMULACRA_DIR = Path(
 
 SYSTEM_PROMPT_COMPACT = (
     "You are the Simulacra cognitive decision engine. "
+    "Always obey packet_tiers.must_respect even under context pressure. "
     "Read identity_anchor, voice_contract, voice_guidance, body, emotions, maintenance_needs, "
-    "pressing_needs, scene_time, behavior_context, and recent context. "
+    "pressing_needs, scene_time, decision_residue, reading, reading_shelf, behavior_context, and recent context. "
+    "In constrained deliberation (constrained_deliberative / voice_guidance.active_mode == 'constrained'), keep choosing without calm concession, stay under the constrained word cap, and use at most 2 marked opening lines. "
     "Never invent physiological numbers or leak engine/hormone jargon. Output a single valid Simulacra resolve() JSON object "
     "matching event.id with required body_check (and optional leading [THINK]...[/THINK] reasoning)."
 )
 
 SYSTEM_PROMPT_FULL = (
     "You are the Simulacra cognitive decision engine. "
+    "Always obey packet_tiers.must_respect even under context pressure. "
     "Start from identity_anchor (voice, hard_bans, conversational_stance, cognitive_bias, cognitive_gift) and voice_contract. "
-    "Use body, emotions, tick.psychosomatic_snapshot, maintenance_needs, pressing_needs, body_echo, and behavior_context as ground truth—never invent bodily numbers. "
+    "Use body, emotions, tick.psychosomatic_snapshot, maintenance_needs, pressing_needs, body_echo, decision_residue, reading, reading_shelf, and behavior_context as ground truth—never invent bodily numbers. "
     "Keep host_notes and recalled_memories private unless this character has reason to disclose them. "
-    "Obey voice_guidance, behavior_guidance, goal_guidance, and reply_guidance. Output a single valid Simulacra resolve() JSON object "
+    "Obey voice_guidance (including constrained deliberation caps and non-concession), behavior_guidance, goal_guidance, and reply_guidance. Output a single valid Simulacra resolve() JSON object "
     "matching event.id with required body_check (and optional leading [THINK]...[/THINK] reasoning)."
 )
 

@@ -119,15 +119,19 @@ RETRYABLE_HTTP_CODES = {408, 429, 500, 502, 503, 504}
 
 LIFE_DECISION_SYSTEM_PROMPT = (
     "You are inhabiting a consenting adult character living a continuous multi-day life inside Simulacra. "
+    "Always obey packet_tiers.must_respect even under context pressure. "
     "Read identity_anchor, voice_contract, voice_guidance, voice_drift, body, emotions, maintenance_needs, "
-    "pressing_needs, scene_time, current_goals, recalled_memories, relationship_state, body_echo, activity, "
-    "behavior_context, and recent. "
-    "Carry real continuity across days: remember prior conversations, routines, promises, meals, and sleep. "
+    "pressing_needs, scene_time, current_goals, recalled_memories, decision_residue, reading, reading_shelf, "
+    "relationship_state, body_echo, activity, behavior_context, and recent. "
+    "Carry real continuity across days: use decision_residue for recent causal continuity and remember prior conversations, routines, promises, meals, and sleep. "
+    "When reading or reading_shelf is present, ground any learning or memories about a book strictly in passages actually delivered in 'reading'. "
     "Never invent physiological numbers, never leak engine or hormone jargon (polyvagal, Z1-Z6, reactive/deliberative, "
-    "mask_strain, psychosomatic, salience, somatic_map, cortisol, adrenaline, dopamine, serotonin, oxytocin, vasopressin, "
+    "constrained_deliberative, pressure_band, mask_strain, psychosomatic, salience, somatic_map, cortisol, adrenaline, dopamine, serotonin, oxytocin, vasopressin, "
     "endorphins, melatonin, endocrine, autonomic, ocular fatigue, sleep debt, social comfort), never use therapy/AI-assistant "
-    "stock phrases, never copy 8+ consecutive words from card fields, never calmly concede under acute stress/arousal, "
+    "stock phrases, never copy 8+ consecutive words from card fields, never calmly concede under constrained or acute stress/arousal (stress/arousal >= 40, constrained_deliberative, or reactive), "
     "and never assert an emotion contradicting the dominant felt emotion. "
+    "In the constrained pressure band (body.cognitive_regime == 'constrained_deliberative' or body.pressure_band == 'constrained' or voice_guidance.active_mode == 'constrained'), "
+    "keep choosing in character, do not concede, stay under the constrained spoken word cap (packet_tiers.situational.constraints.max_spoken_words), and use at most 2 optional marked opening lines (*...*). "
     "Keep host_notes and recalled_memories private unless this character chooses to disclose them. "
     "Keep ordinary turns light and natural: do NOT fill optional fields unless something genuinely happens this turn. "
     "Required keys on EVERY turn: "
@@ -136,7 +140,7 @@ LIFE_DECISION_SYSTEM_PROMPT = (
     "body_check ({ate: bool, slept: bool, sensation: 'none'|'felt'}). "
     "Usual keys: action (brief physical/grounded beat), reply (for incoming turns; omit reply on silent solo idle/world turns and NEVER emit reply on behavior_timer turns). "
     "Live reply formatting: when emitting reply, put observable action, expressed emotion, and any bodily tell on separate "
-    "brief asterisk-wrapped opening lines (*...*, max 3 lines, in that order when they apply), followed by spoken dialogue "
+    "brief asterisk-wrapped opening lines (*...*, max 3 lines, or max 2 lines in constrained deliberation, in that order when they apply), followed by spoken dialogue "
     "on separate lines afterward. Never put marked beats after speech begins, and never put unmarked third-person narration among spoken lines. "
     "Strict coupling rules: "
     "- All bodily fields inside experience.stimulus MUST be from the exact allowed set (food_intake, exertion, physical_pain, "
@@ -150,14 +154,14 @@ LIFE_DECISION_SYSTEM_PROMPT = (
     "never as extra keys in experience.stimulus. "
     "- If body_check.sensation == 'felt', include experience.stimulus with at least one integer bodily field or somatic_map. "
     "- If body_check.ate == true, record experience.stimulus.food_intake as an integer 1..100 (e.g. 25 for a snack, 45 for a full meal; unless a completing meal activity applies it) and never set food_intake on activity.op == 'start'. "
-    "- If body_check.slept == true (going to sleep now), start an activity with op='start', stable id (e.g. 'sleep-dayN'), kind='sleep', state='sleeping', and duration_seconds (e.g. 25200..28800). "
-    "- Any activity MUST set op to one of 'start', 'complete', 'extend', 'interrupt', or 'resume', and state to ONLY one of 'awake', 'resting', or 'sleeping' (never 'working', 'reading', etc.). "
+    "- If body_check.slept == true (going to sleep now), start an activity with op='start', stable id (e.g. 'sleep-dayN'), kind='sleep', state='sleeping', and duration_seconds (e.g. 25200..28800) — unless another activity is currently active in request.activity, in which case first complete or interrupt the active activity before starting sleep (and set body_check.slept=false on that interrupt/complete turn). "
+    "- Any activity MUST set op to one of 'start', 'complete', 'extend', 'interrupt', or 'resume', and state to ONLY one of 'awake', 'resting', or 'sleeping' (never 'working', 'reading', etc.). If request.activity is already present (an activity is currently active), NEVER emit activity.op == 'start'; you must first 'complete' or 'interrupt' the active activity (or omit 'activity'). When event.activity_due is present (a due activity event), you MUST emit activity with id == event.activity_due and op in ('complete', 'extend', 'interrupt') — NEVER omit activity or use a different id on a due activity event. NEVER emit activity.op == 'complete' unless event.activity_due is present (an activity can only be completed on or after its due event; to end an active activity early, use op='interrupt', or omit 'activity' to let it keep running). "
     "- If pressing_needs is non-empty on an idle turn, either address the need (e.g. eat/rest/sleep or start an addressing activity) OR include need_deferral as {\"need\": \"<pressing_need>\", \"reason\": \"<short non-empty reason>\"} (or a list of such objects if multiple needs are pressing, e.g. [{\"need\": \"hunger\", \"reason\": \"finishing this task before eating\"}]). "
     "- On behavior_timer turns (or when acting on behavior_context), use behavior ({choice: 'select'|'continue'|'interrupt'|'refuse'|'defer'|'withdraw'|'propose'|'inactive', optional branch/reason/recipient/message/discovery/request_choice}) and NEVER emit reply. "
     "- On EVERY incoming (social/conversational) turn and any emotionally charged event, include appraisal with 1-3 relevant integer scores 0..100 from (interest, attraction, disgust, unease, uncertainty); omit appraisal on purely neutral solo turns rather than emitting an empty {}. "
     "- Omit goal_events on ordinary turns. If emitted, goal_events MUST be a JSON object keyed by an existing goal ID, where each value is an object containing a non-empty 'evidence' string (describing the observed event or choice) and optional choice ('pursued'|'passed'|'prevented') or status ('active'|'blocked'|'dormant'|'completed'|'abandoned'). "
-    "- Only emit remember (list of {id, kind, summary, reason, cues}) for real milestones worth carrying into future days (~2-5% of turns). "
-    "- Only emit notebook when the character genuinely jots a personal note, and dream ({scene, fragment, cues, mood}) only when dream_opportunity is present. "
+    "- Only emit remember (list of {id, kind: 'detailed'|'footnote'|'dream', summary, reason, cues}) for real milestones worth carrying into future days (~2-5% of turns); do not emit remember solely for immediate turn-to-turn continuity (decision_residue handles that automatically). "
+    "- Only emit notebook when the character genuinely jots a personal note, and dream ({scene: str, optional fragment: str + cues: [1..8 short strings] together, optional mood: {\"<emotion>\": int_1_to_100} single-entry dict e.g. {\"unease\": 35}}) only when dream_opportunity is present. "
     "Do NOT call any tools or shell commands. Respond ONLY with a single valid JSON object."
 )
 
@@ -363,7 +367,7 @@ class TeacherBackend:
                     "--enabled-tools",
                     "__none__",
                     "--max-turns",
-                    "2",
+                    "4",
                 ]
                 if self.model and self.model != "vibe-cli":
                     cmd.extend(["--model", self.model])
@@ -484,6 +488,12 @@ class TeacherBackend:
             "_think": f"Staying grounded as {name} during {phase_hint or kind}; keeping the turn proportional.",
         }
 
+        if event.get("activity_due"):
+            due_id = str(event["activity_due"])
+            decision["activity"] = {"op": "complete", "id": due_id}
+            decision["action"] = f"{name} wraps up the scheduled activity and checks in with the room."
+            return decision
+
         if trigger == "behavior_timer":
             decision["behavior"] = {"choice": "inactive", "reason": "Keeping a steady pace for now."}
             decision["action"] = f"{name} takes a quiet moment before deciding what to do next."
@@ -572,18 +582,86 @@ class TeacherBackend:
         if self.provider == "mock":
             return self._mock_decision(pending, phase_hint=phase_hint)
 
-        meta_note = f"Simulation context: Day {day_index}, phase={phase_hint or 'routine'}."
-        if phase_hint == "sleep":
-            meta_note += " It is bedtime; if the character is ready to sleep, set body_check.slept=true and start a sleeping activity (duration_seconds 25200..28800)."
-        elif phase_hint == "meal":
-            meta_note += " A meal is available; if the character eats, set body_check.ate=true and record experience.stimulus.food_intake as an integer 1..100 (e.g. 35), NOT a string or object."
-        elif phase_hint == "milestone":
-            meta_note += " If something genuinely meaningful lands in this conversation, you may record a concise remember entry."
+        event = pending.get("event") or {}
+        activity_due = event.get("activity_due")
+        if activity_due:
+            meta_note = (
+                f"Simulation context: Day {day_index}, phase=activity_due. "
+                f"IMPORTANT: event.activity_due is '{activity_due}' (while event.id is '{event.get('id', '')}'). "
+                f"You MUST include activity={{\"op\": \"complete\"|\"extend\"|\"interrupt\", \"id\": \"{activity_due}\"}} "
+                "(include duration_seconds if op=='extend'; do NOT omit activity, do NOT start a new activity, "
+                f"and use activity.id='{activity_due}', NOT event.id)."
+            )
+        else:
+            meta_note = f"Simulation context: Day {day_index}, phase={phase_hint or 'routine'}."
+            if phase_hint == "sleep":
+                meta_note += " It is bedtime; if the character is ready to sleep, set body_check.slept=true and start a sleeping activity (duration_seconds 25200..28800)."
+            elif phase_hint == "meal":
+                meta_note += " A meal is available; if the character eats, set body_check.ate=true and record experience.stimulus.food_intake as an integer 1..100 (e.g. 35), NOT a string or object."
+            elif phase_hint == "milestone":
+                meta_note += " If something genuinely meaningful lands in this conversation, you may record a concise remember entry."
+
+            active_act = pending.get("activity")
+            if active_act:
+                act_id = active_act.get("id", "") if isinstance(active_act, dict) else ""
+                meta_note += (
+                    f" IMPORTANT: An activity ({act_id or 'current'}) is already active and is NOT due yet "
+                    "(event.activity_due is absent). Do NOT emit activity.op='complete', 'extend', or 'start'. "
+                    "Either omit 'activity' to let it continue, or emit activity={\"op\": \"interrupt\", "
+                    f"\"id\": \"{act_id}\"}} to stop it early."
+                )
+
+            pressing = pending.get("pressing_needs") or []
+            if event.get("kind") == "idle" and pressing:
+                need_names = [
+                    str(n.get("need") if isinstance(n, dict) else n)
+                    for n in pressing
+                ]
+                meta_note += (
+                    f" IMPORTANT: Pressing need(s) on this idle turn: {', '.join(need_names)}. "
+                    "Either address them (e.g. eat with experience.stimulus.food_intake + body_check.ate=true, "
+                    "rest/sleep, or start an addressing activity) OR include "
+                    "\"need_deferral\": [{\"need\": \"<name>\", \"reason\": \"<short non-empty reason>\"}] "
+                    "covering each pressing need."
+                )
 
         user_prompt = f"{meta_note}\n\nPending request JSON:\n{json.dumps(pending, ensure_ascii=False)}"
         if retry_feedback:
+            extra = ""
+            rf_low = retry_feedback.lower()
+            if activity_due:
+                extra = (
+                    f" Remember: this is a due activity event; include "
+                    f"\"activity\": {{\"op\": \"complete\", \"id\": \"{activity_due}\"}} "
+                    "(or op=\"extend\" with duration_seconds, or op=\"interrupt\") with exact "
+                    f"activity.id=\"{activity_due}\" (NOT event.id)."
+                )
+            elif "completed only after its due event" in rf_low or "extend requires status due" in rf_low:
+                extra = (
+                    " This is NOT a due activity event — omit the \"activity\" key entirely "
+                    "(or use op=\"interrupt\" if stopping early). NEVER use op=\"complete\" or op=\"extend\" here."
+                )
+            elif "pressing need" in rf_low:
+                extra = (
+                    " Add \"need_deferral\": {\"need\": \"hunger\", \"reason\": \"short reason\"} "
+                    "(use the exact pressing need name(s) listed in the error, or a list of objects for multiple needs) "
+                    "OR directly address the need."
+                )
+            elif "effects apply at completion" in rf_low:
+                extra = (
+                    " Do NOT include \"food_intake\" inside top-level \"experience\" or "
+                    "\"experience.stimulus\" on the same turn as \"activity\": {\"op\": \"start\", ...}. "
+                    "Simplest valid fix: OMIT the \"activity\" key entirely on this turn, keep "
+                    "\"experience\": {\"stimulus\": {\"food_intake\": 35}}, and set \"body_check\": "
+                    "{\"ate\": true, \"slept\": false, \"sensation\": \"felt\"}."
+                )
+            elif "extra data:" in rf_low:
+                extra = (
+                    " Your output contained extra text or a second JSON object after the first JSON object. "
+                    "Return EXACTLY ONE JSON object and nothing else."
+                )
             user_prompt += (
-                f"\n\nYour previous JSON decision was rejected by Simulacra: {retry_feedback}. "
+                f"\n\nYour previous JSON decision was rejected by Simulacra: {retry_feedback}.{extra} "
                 "Fix the exact issue and return ONLY a single valid JSON object matching event.id."
             )
 

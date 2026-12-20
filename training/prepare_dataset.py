@@ -21,6 +21,10 @@ BANNED_PROSE_JARGON = [
     r"\breactive regime\b",
     r"\bdeliberative regime\b",
     r"\bcognitive_regime\b",
+    r"\bconstrained_deliberative\b",
+    r"\bconstrained deliberative\b",
+    r"\bpressure_band\b",
+    r"\bpressure band\b",
     r"\bcognitive bias\b",
     r"\barbitration_status\b",
     r"\bbypassed_reactive\b",
@@ -82,6 +86,8 @@ SYSTEM_TERMS = (
     "mask_fracture",
     "mask_strain",
     "cognitive_regime",
+    "constrained_deliberative",
+    "pressure_band",
     "autonomic_surge",
     "internal_friction",
     "salience",
@@ -244,7 +250,8 @@ def check_character_consistency(req: Dict[str, Any], reply: str) -> Optional[str
     stress = body.get("stress", 0) or 0
     arousal = body.get("arousal", 0) or 0
     reactive = (
-        body.get("cognitive_regime") == "reactive"
+        body.get("cognitive_regime") in ("reactive", "constrained_deliberative")
+        or body.get("pressure_band") in ("constrained", "reactive")
         or bool(body.get("autonomic_surge"))
         or (isinstance(stress, (int, float)) and stress >= REACTIVE_STRESS)
         or (isinstance(arousal, (int, float)) and arousal >= REACTIVE_STRESS)
@@ -463,10 +470,16 @@ def process_and_mix(
 
     sim_samples: List[Dict[str, Any]] = []
     seen_paths = set()
+    seen_record_keys = set()
+    skipped_duplicates = 0
     search_dirs = [cognitive_dir] if cognitive_dir.exists() else [Path("training_data")]
     for d in search_dirs:
         if d.exists():
-            for p in sorted(d.rglob("*.jsonl")):
+            jsonl_files = sorted(d.rglob("*.jsonl"))
+            non_combined = [p for p in jsonl_files if not p.name.endswith("_combined.jsonl")]
+            if non_combined:
+                jsonl_files = non_combined
+            for p in jsonl_files:
                 p_resolved = p.resolve()
                 if p_resolved in seen_paths:
                     continue
@@ -475,7 +488,19 @@ def process_and_mix(
                 loaded = load_jsonl(p)
                 for item in loaded:
                     item.setdefault("type", "simulacra_sim")
-                sim_samples.extend(loaded)
+                    msgs = item.get("messages")
+                    dedupe_key = (
+                        json.dumps(msgs, sort_keys=True, ensure_ascii=False)
+                        if isinstance(msgs, list)
+                        else json.dumps(item, sort_keys=True, ensure_ascii=False)
+                    )
+                    if dedupe_key in seen_record_keys:
+                        skipped_duplicates += 1
+                        continue
+                    seen_record_keys.add(dedupe_key)
+                    sim_samples.append(item)
+    if skipped_duplicates:
+        print(f"[*] Deduplicated {skipped_duplicates} duplicate Simulacra records.")
 
     general_samples: List[Dict[str, Any]] = []
     stage0_path = Path("datagen/export/stage0_general_sft.jsonl")

@@ -568,6 +568,33 @@ class TestDecisionParsing(unittest.TestCase):
         self.assertEqual(i4, [])
         self.assertIsNotNone(d4)
 
+        constrained_payload = {
+            "static_prefix": {"identity_anchor": {"name": "Talia"}},
+            "dynamic_turn": {
+                "event": {"id": "evt_17", "kind": "incoming"},
+                "body": {
+                    "activity": "awake",
+                    "cognitive_regime": "constrained_deliberative",
+                    "pressure_band": "constrained",
+                },
+            },
+        }
+        d5, _, i5 = parse_decision(
+            '{"id":"evt_17","reply":"You\'re right, I concede."}',
+            expected_event_id="evt_17",
+            request_payload=constrained_payload,
+        )
+        self.assertIsNone(d5)
+        self.assertTrue(any("reactive_anti_concession" in i for i in i5))
+
+        d6, _, i6 = parse_decision(
+            '{"id":"evt_17","reply":"I am in the constrained pressure_band right now."}',
+            expected_event_id="evt_17",
+            request_payload=constrained_payload,
+        )
+        self.assertIsNone(d6)
+        self.assertTrue(any("Jargon leak" in i for i in i6))
+
 
 if __name__ == "__main__":
     unittest.main()
