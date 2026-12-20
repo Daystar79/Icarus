@@ -16,7 +16,8 @@ pub use decision::{
     check_copied_anchor_words, check_forbidden_tokens, check_reply_jargon, parse_decision,
     split_think_and_body, DecisionOutcome, ParseDecisionOptions, ParseError, SplitTurn,
     ALLOWED_DECISION_KEYS, FORBIDDEN_CONTROL_TOKENS, SYSTEM_TERMS, VALID_ACTIVITY_OPS,
-    VALID_APPRAISAL_KEYS, VALID_PRESSING_NEEDS, VALID_REMEMBER_KINDS,
+    VALID_APPRAISAL_KEYS, VALID_BEHAVIOR_CHOICES, VALID_PRESSING_NEEDS, VALID_REMEMBER_KINDS,
+    VALID_REQUEST_CHOICES,
 };
 pub use somatic::{
     is_body_stimulus_field, is_valid_somatic_region, somatic_region_zone, validate_somatic_map,
@@ -347,6 +348,107 @@ mod tests {
             .issues
             .iter()
             .any(|i| i.contains("experience.stimulus.physical_pain")));
+    }
+
+    #[test]
+    fn validates_behavior_choice_and_behavior_timer_reply_ban() {
+        // Valid behavior choice.
+        let raw_ok = format!(
+            "{{\"id\":\"evt_bh\",{QUIET_BODY_CHECK},\"behavior\":{{\"choice\":\"select\",\"branch\":\"read\",\"reason\":\"Quiet evening.\"}}}}"
+        );
+        let ok = parse_decision(&raw_ok, &ParseDecisionOptions::new("evt_bh"));
+        assert!(ok.is_valid(), "issues: {:?}", ok.issues);
+
+        // Invalid behavior choice value.
+        let raw_bad = format!(
+            "{{\"id\":\"evt_bh2\",{QUIET_BODY_CHECK},\"behavior\":{{\"choice\":\"reply\",\"branch\":\"read\"}}}}"
+        );
+        let bad = parse_decision(&raw_bad, &ParseDecisionOptions::new("evt_bh2"));
+        assert!(!bad.is_valid());
+        assert!(bad.issues.iter().any(|i| i.contains("Unknown behavior choice")));
+
+        // behavior_timer turn with reply must be rejected.
+        let request = json!({
+            "event": {"id": "evt_bt", "trigger": "behavior_timer", "kind": "idle"}
+        });
+        let raw_timer_reply = format!(
+            "{{\"id\":\"evt_bt\",{QUIET_BODY_CHECK},\"reply\":\"Hello there.\"}}"
+        );
+        let mut opts = ParseDecisionOptions::new("evt_bt");
+        opts.request_payload = Some(&request);
+        let timer_out = parse_decision(&raw_timer_reply, &opts);
+        assert!(!timer_out.is_valid());
+        assert!(timer_out
+            .issues
+            .iter()
+            .any(|i| i.contains("behavior timer") || i.contains("managed by the runtime")));
+
+        // Same decision without reply on behavior_timer is fine.
+        let raw_timer_ok = format!(
+            "{{\"id\":\"evt_bt\",{QUIET_BODY_CHECK},\"behavior\":{{\"choice\":\"inactive\"}}}}"
+        );
+        let timer_ok = parse_decision(&raw_timer_ok, &opts);
+        assert!(timer_ok.is_valid(), "issues: {:?}", timer_ok.issues);
+    }
+
+    #[test]
+    fn rejects_top_level_stimulus_and_root_body_fields() {
+        // Top-level `stimulus` key with body fields is misplaced.
+        let raw_stim = format!(
+            "{{\"id\":\"evt_ts\",{QUIET_BODY_CHECK},\"stimulus\":{{\"pain\":30}}}}"
+        );
+        let out = parse_decision(&raw_stim, &ParseDecisionOptions::new("evt_ts"));
+        assert!(!out.is_valid());
+        assert!(out
+            .issues
+            .iter()
+            .any(|i| i.contains("experience.stimulus.pain")));
+
+        // Body stimulus field directly at decision root is misplaced.
+        let raw_root = format!(
+            "{{\"id\":\"evt_tr\",{QUIET_BODY_CHECK},\"exertion\":50}}"
+        );
+        let out_root = parse_decision(&raw_root, &ParseDecisionOptions::new("evt_tr"));
+        assert!(!out_root.is_valid());
+        assert!(out_root
+            .issues
+            .iter()
+            .any(|i| i.contains("experience.stimulus.exertion")));
+    }
+
+    #[test]
+    fn validates_dream_field_schema() {
+        // Valid dream.
+        let raw_ok = format!(
+            "{{\"id\":\"evt_dr\",{QUIET_BODY_CHECK},\"dream\":{{\"scene\":\"She walks a flooded street.\",\"mood\":{{\"unease\":60}}}}}}"
+        );
+        let ok = parse_decision(&raw_ok, &ParseDecisionOptions::new("evt_dr"));
+        assert!(ok.is_valid(), "issues: {:?}", ok.issues);
+
+        // Missing scene.
+        let raw_no_scene = format!(
+            "{{\"id\":\"evt_dr2\",{QUIET_BODY_CHECK},\"dream\":{{\"mood\":{{\"joy\":80}}}}}}"
+        );
+        let no_scene = parse_decision(&raw_no_scene, &ParseDecisionOptions::new("evt_dr2"));
+        assert!(!no_scene.is_valid());
+        assert!(no_scene.issues.iter().any(|i| i.contains("dream.scene")));
+
+        // Bad mood intensity.
+        let raw_bad_mood = format!(
+            "{{\"id\":\"evt_dr3\",{QUIET_BODY_CHECK},\"dream\":{{\"scene\":\"A test.\",\"mood\":{{\"joy\":200}}}}}}"
+        );
+        let bad_mood = parse_decision(&raw_bad_mood, &ParseDecisionOptions::new("evt_dr3"));
+        assert!(!bad_mood.is_valid());
+        assert!(bad_mood.issues.iter().any(|i| i.contains("dream.mood")));
+    }
+
+    #[test]
+    fn senses_is_a_valid_body_stimulus_field() {
+        assert!(is_body_stimulus_field("senses"));
+        // senses inside experience.stimulus should not be flagged as misplaced.
+        let raw = r#"{"id":"evt_sns","body_check":{"ate":false,"slept":false,"sensation":"none"},"experience":{"stimulus":{"senses":{"sight":{"intensity":50}}}}}"#;
+        let out = parse_decision(raw, &ParseDecisionOptions::new("evt_sns"));
+        assert!(out.is_valid(), "issues: {:?}", out.issues);
     }
 
     #[test]

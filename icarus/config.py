@@ -6,6 +6,16 @@ import os
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Optional
+from urllib.parse import urlparse
+
+
+def _default_split_cache() -> bool:
+    """Enable llama.cpp prefix reuse by default for local endpoints only."""
+    override = os.environ.get("ICARUS_SPLIT_CACHE")
+    if override is not None:
+        return override == "1"
+    base_url = os.environ.get("ICARUS_SLM_BASE_URL", "http://127.0.0.1:8080/v1")
+    return (urlparse(base_url).hostname or "").lower() in {"localhost", "127.0.0.1", "::1"}
 
 
 def default_simulacra_path() -> Path:
@@ -44,7 +54,7 @@ class IcarusConfig:
         default_factory=lambda: int(os.environ.get("ICARUS_DRY_ALLOWED_LENGTH", "6"))
     )
     max_tokens: int = field(
-        default_factory=lambda: int(os.environ.get("ICARUS_MAX_TOKENS", "768"))
+        default_factory=lambda: int(os.environ.get("ICARUS_MAX_TOKENS", "512"))
     )
     timeout_seconds: float = field(
         default_factory=lambda: float(os.environ.get("ICARUS_TIMEOUT_SECONDS", "120"))
@@ -53,7 +63,10 @@ class IcarusConfig:
         default_factory=lambda: os.environ.get("ICARUS_COMPACT_REQUEST", "1") != "0"
     )
     split_cache: bool = field(
-        default_factory=lambda: os.environ.get("ICARUS_SPLIT_CACHE", "0") == "1"
+        default_factory=_default_split_cache
+    )
+    streaming: bool = field(
+        default_factory=lambda: os.environ.get("ICARUS_STREAMING", "1") != "0"
     )
     use_grammar: bool = field(
         default_factory=lambda: os.environ.get("ICARUS_USE_GRAMMAR", "0") == "1"

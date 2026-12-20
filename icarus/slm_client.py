@@ -8,7 +8,7 @@ import time
 import urllib.error
 import urllib.parse
 import urllib.request
-from typing import Any, Dict, List, Optional
+from typing import Any, Callable, Dict, List, Optional
 
 TRANSIENT_HTTP_STATUSES = {408, 429, 500, 502, 503, 504}
 
@@ -64,7 +64,7 @@ class OpenAICompatibleSLMClient:
             except urllib.error.HTTPError as exc:
                 exc.close()
                 continue
-            except (urllib.error.URLError, TimeoutError, socket.timeout):
+            except (urllib.error.URLError, TimeoutError, socket.timeout, ConnectionError):
                 continue
         return False
 
@@ -80,6 +80,8 @@ class OpenAICompatibleSLMClient:
         presence_penalty: Optional[float] = None,
         dry_multiplier: Optional[float] = None,
         dry_allowed_length: Optional[int] = None,
+        stream: bool = True,
+        on_delta: Optional[Callable[[str], None]] = None,
     ) -> str:
         url = f"{self.base_url}/chat/completions"
         payload: Dict[str, Any] = {
@@ -87,6 +89,7 @@ class OpenAICompatibleSLMClient:
             "messages": messages,
             "temperature": temperature,
             "max_tokens": max_tokens,
+            "stream": stream,
         }
         if grammar:
             # Supported by llama.cpp llama-server for constrained JSON decoding
@@ -110,6 +113,7 @@ class OpenAICompatibleSLMClient:
         data: Optional[Dict[str, Any]] = None
         last_error: Optional[Exception] = None
         for attempt in range(self.http_retries + 1):
+            emitted = False
             req = urllib.request.Request(
                 url,
                 data=body_bytes,
@@ -118,6 +122,32 @@ class OpenAICompatibleSLMClient:
             )
             try:
                 with urllib.request.urlopen(req, timeout=self.timeout_seconds) as resp:
+                    if stream:
+                        content_parts: List[str] = []
+                        for raw_line in resp:
+                            line = raw_line.decode("utf-8").strip()
+                            if not line or line.startswith(":") or not line.startswith("data:"):
+                                continue
+                            chunk = line[5:].strip()
+                            if chunk == "[DONE]":
+                                break
+                            try:
+                                event = json.loads(chunk)
+                            except json.JSONDecodeError as exc:
+                                raise RuntimeError(f"SLM returned invalid streaming JSON from {url}: {exc}") from exc
+                            choices = event.get("choices") if isinstance(event, dict) else None
+                            if not choices:
+                                continue
+                            delta = choices[0].get("delta", {}) if isinstance(choices[0], dict) else {}
+                            piece = delta.get("content") if isinstance(delta, dict) else None
+                            if isinstance(piece, str) and piece:
+                                emitted = True
+                                content_parts.append(piece)
+                                if on_delta is not None:
+                                    on_delta(piece)
+                        if not content_parts:
+                            raise RuntimeError(f"SLM returned no streamed content from {url}")
+                        return "".join(content_parts)
                     raw_body = resp.read().decode("utf-8")
                 try:
                     parsed = json.loads(raw_body)
@@ -137,6 +167,8 @@ class OpenAICompatibleSLMClient:
                     continue
                 raise err from exc
             except (urllib.error.URLError, TimeoutError, socket.timeout) as exc:
+                if emitted:
+                    raise RuntimeError(f"SLM stream interrupted from {url}: {exc}") from exc
                 err = RuntimeError(f"Could not reach SLM endpoint {url}: {exc}")
                 if attempt < self.http_retries:
                     last_error = err

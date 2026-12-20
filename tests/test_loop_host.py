@@ -1,5 +1,6 @@
 import io
 import json
+import os
 import tempfile
 import threading
 import unittest
@@ -52,6 +53,7 @@ class TestLoopHost(unittest.TestCase):
         self.assertEqual(len(client.calls), 2)
         self.assertAlmostEqual(client.calls[0][1]["temperature"], 0.7)
         self.assertAlmostEqual(client.calls[1][1]["temperature"], 0.4)
+        self.assertTrue(client.calls[0][1]["stream"])
         self.assertTrue(client.calls[0][1]["cache_prompt"])
         self.assertIsNotNone(client.calls[0][1]["grammar"])
         self.assertIn("failed validation", client.calls[1][0][-1]["content"])
@@ -214,8 +216,14 @@ class TestLoopHost(unittest.TestCase):
         with (
             mock.patch("icarus.loop_host.load_golem_loop", return_value=FakeGolemLoop),
             mock.patch("sys.stdout", new_callable=io.StringIO),
+            mock.patch.dict(os.environ, {"ICARUS_SPLIT_CACHE": "0"}),
         ):
             rc1 = main(["wake", "--db", "/tmp/char.sqlite3"])
+        with (
+            mock.patch("icarus.loop_host.load_golem_loop", return_value=FakeGolemLoop),
+            mock.patch("sys.stdout", new_callable=io.StringIO),
+            mock.patch.dict(os.environ, {"ICARUS_SPLIT_CACHE": "0"}),
+        ):
             rc2 = main(["--split-cache", "wake", "--db", "/tmp/char.sqlite3"])
 
         self.assertEqual(rc1, 0)

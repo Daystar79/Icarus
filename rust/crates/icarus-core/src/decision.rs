@@ -42,6 +42,21 @@ pub const VALID_PRESSING_NEEDS: &[&str] = &["sleep_debt", "hunger", "fatigue"];
 
 pub const VALID_REMEMBER_KINDS: &[&str] = &["detailed", "footnote", "dream"];
 
+/// Valid `behavior.choice` values from `behavior.CHOICES` in the updated Simulacra.
+pub const VALID_BEHAVIOR_CHOICES: &[&str] = &[
+    "select",
+    "continue",
+    "interrupt",
+    "refuse",
+    "defer",
+    "withdraw",
+    "propose",
+    "inactive",
+];
+
+/// Valid `behavior.request_choice` values from `behavior.REQUEST_CHOICES`.
+pub const VALID_REQUEST_CHOICES: &[&str] = &["accept", "refuse", "defer", "withdraw"];
+
 pub const FORBIDDEN_CONTROL_TOKENS: &[&str] = &[
     "[INST]",
     "[/INST]",
@@ -352,7 +367,7 @@ fn collect_descriptions<'a>(value: &'a Value, path: &str, out: &mut Vec<(String,
     }
 }
 
-/// Parses and validates raw SLM output against the full 18-key `golem_loop.resolve()` contract.
+/// Parses and validates raw SLM output against the full 19-key `golem_loop.resolve()` contract.
 pub fn parse_decision(raw_text: &str, opts: &ParseDecisionOptions<'_>) -> DecisionOutcome {
     let mut issues = Vec::new();
     let (mut think, body) = match split_think_and_body(raw_text) {
@@ -397,7 +412,7 @@ pub fn parse_decision(raw_text: &str, opts: &ParseDecisionOptions<'_>) -> Decisi
         }
     }
 
-    // 2. Allowed keys check (full 18-key Golem contract).
+    // 2. Allowed keys check (full 19-key Golem contract).
     let mut unknown: Vec<&str> = obj
         .keys()
         .map(String::as_str)
@@ -406,6 +421,56 @@ pub fn parse_decision(raw_text: &str, opts: &ParseDecisionOptions<'_>) -> Decisi
     unknown.sort_unstable();
     if !unknown.is_empty() {
         issues.push(format!("Unexpected decision keys: {}", unknown.join(", ")));
+    }
+
+    // 2b. behavior_timer turns must never emit a reply (managed by the runtime).
+    if request_is_behavior_timer(opts.request_payload) && obj.contains_key("reply") {
+        issues.push(
+            "The behavior timer is managed by the runtime; use behavior contact to send an autonomous message"
+                .to_string(),
+        );
+    }
+
+    // 2c. Top-level `stimulus` key is misplaced — bodily stimulus fields belong under
+    // experience.stimulus, not at the decision root.
+    if let Some(top_stim) = obj.get("stimulus") {
+        if let Some(stim_obj) = top_stim.as_object() {
+            let mut misplaced: Vec<&str> = stim_obj
+                .keys()
+                .map(String::as_str)
+                .filter(|&k| is_body_stimulus_field(k) || k == "activity")
+                .collect();
+            misplaced.sort_unstable();
+            if !misplaced.is_empty() {
+                let paths: Vec<String> = misplaced
+                    .iter()
+                    .map(|k| format!("experience.stimulus.{k}"))
+                    .collect();
+                issues.push(format!(
+                    "Move misplaced stimulus fields to {}",
+                    paths.join(", ")
+                ));
+            }
+        }
+    }
+    // Top-level body stimulus fields directly on the decision root are also misplaced.
+    {
+        let mut misplaced: Vec<&str> = obj
+            .keys()
+            .map(String::as_str)
+            .filter(|&k| is_body_stimulus_field(k))
+            .collect();
+        misplaced.sort_unstable();
+        if !misplaced.is_empty() {
+            let paths: Vec<String> = misplaced
+                .iter()
+                .map(|k| format!("experience.stimulus.{k}"))
+                .collect();
+            issues.push(format!(
+                "Move misplaced stimulus fields to {}",
+                paths.join(", ")
+            ));
+        }
     }
 
     // 3. String fields: action, outcome, reply, dialect.
@@ -573,6 +638,16 @@ pub fn parse_decision(raw_text: &str, opts: &ParseDecisionOptions<'_>) -> Decisi
         validate_remember(remember_val, &mut issues);
     }
 
+    // 9b. `behavior` choice validation (matches behavior.validate_choice).
+    if let Some(behavior_val) = obj.get("behavior") {
+        validate_behavior(behavior_val, &mut issues);
+    }
+
+    // 9c. `dream` validation (matches dreams.waking_trace).
+    if let Some(dream_val) = obj.get("dream") {
+        validate_dream(dream_val, &mut issues);
+    }
+
     // 10. Reply hygiene, card-copy anti-leak, repetition, and character consistency.
     if let Some(reply) = obj.get("reply").and_then(Value::as_str) {
         if opts.check_jargon {
@@ -721,6 +796,141 @@ fn request_is_sleeping(request_payload: Option<&Value>) -> bool {
         .and_then(Value::as_str)
         == Some("sleeping")
         || source.pointer("/body/activity").and_then(Value::as_str) == Some("sleeping")
+}
+
+/// Returns true when the pending request's event trigger is `behavior_timer`.
+fn request_is_behavior_timer(request_payload: Option<&Value>) -> bool {
+    let Some(req) = request_payload else {
+        return false;
+    };
+    let source = req.get("dynamic_turn").unwrap_or(req);
+    source
+        .pointer("/event/trigger")
+        .and_then(Value::as_str)
+        == Some("behavior_timer")
+}
+
+/// Validates a `behavior` decision object against `behavior.validate_choice` rules.
+fn validate_behavior(behavior_val: &Value, issues: &mut Vec<String>) {
+    let Some(choice) = behavior_val.as_object() else {
+        issues.push("behavior must be an object".to_string());
+        return;
+    };
+    let valid_keys = [
+        "choice",
+        "branch",
+        "reason",
+        "discovery",
+        "recipient",
+        "message",
+        "delivery_id",
+        "request_choice",
+    ];
+    if choice.keys().any(|k| !valid_keys.contains(&k.as_str())) {
+        issues.push("Invalid behavior decision fields".to_string());
+    }
+    let choice_val = choice.get("choice").and_then(Value::as_str);
+    if !choice_val.is_some_and(|c| VALID_BEHAVIOR_CHOICES.contains(&c)) {
+        issues.push(format!(
+            "Unknown behavior choice: {choice_val:?} (must be one of {})",
+            VALID_BEHAVIOR_CHOICES.join(", ")
+        ));
+    }
+    if let Some(rc) = choice.get("request_choice") {
+        if !rc
+            .as_str()
+            .is_some_and(|s| VALID_REQUEST_CHOICES.contains(&s))
+        {
+            issues.push(
+                "behavior.request_choice must be accept, refuse, defer, or withdraw".to_string(),
+            );
+        }
+    }
+    // An outbound contact (select + branch=contact) requires message and recipient,
+    // and must not coexist with a top-level reply.
+    if choice_val == Some("select") && choice.get("branch").and_then(Value::as_str) == Some("contact") {
+        if !choice
+            .get("message")
+            .and_then(Value::as_str)
+            .is_some_and(|s| !s.trim().is_empty())
+        {
+            issues.push("An outbound contact requires a non-empty message".to_string());
+        }
+        if !choice
+            .get("recipient")
+            .and_then(Value::as_str)
+            .is_some_and(|s| !s.trim().is_empty())
+        {
+            issues.push("An outbound contact requires a recipient".to_string());
+        }
+    }
+    if let Some(did) = choice.get("delivery_id") {
+        if choice_val != Some("withdraw") {
+            issues.push("Only withdrawal may include a delivery_id".to_string());
+        }
+        if !did.as_str().is_some_and(|s| !s.trim().is_empty()) {
+            issues.push("behavior.delivery_id must be non-empty text".to_string());
+        }
+    }
+}
+
+/// Validates a `dream` decision object against `dreams.waking_trace` rules.
+fn validate_dream(dream_val: &Value, issues: &mut Vec<String>) {
+    let Some(dream) = dream_val.as_object() else {
+        issues.push("dream must be an object with scene and optional fragment/cues/mood".to_string());
+        return;
+    };
+    let valid_keys = ["scene", "fragment", "cues", "mood"];
+    if dream.keys().any(|k| !valid_keys.contains(&k.as_str())) {
+        issues.push("dream must contain only scene, fragment, cues, or mood".to_string());
+    }
+    let scene_ok = dream
+        .get("scene")
+        .and_then(Value::as_str)
+        .is_some_and(|s| {
+            let len = s.trim().len();
+            (1..=2000).contains(&len)
+        });
+    if !scene_ok {
+        issues.push("dream.scene requires 1-2000 characters".to_string());
+    }
+    if dream.contains_key("fragment") || dream.contains_key("cues") {
+        let frag_ok = dream
+            .get("fragment")
+            .and_then(Value::as_str)
+            .is_some_and(|s| {
+                let len = s.trim().len();
+                (1..=320).contains(&len)
+            });
+        if !frag_ok {
+            issues.push("dream.fragment requires 1-320 characters".to_string());
+        }
+        let cues_ok = dream.get("cues").and_then(Value::as_array).is_some_and(|arr| {
+            (1..=8).contains(&arr.len())
+                && arr
+                    .iter()
+                    .all(|c| c.as_str().is_some_and(|s| (1..=60).contains(&s.trim().len())))
+        });
+        if !cues_ok {
+            issues.push("dream.cues requires 1-8 short recall words or phrases (1-60 chars each)".to_string());
+        }
+    }
+    if let Some(mood) = dream.get("mood") {
+        let mood_ok = mood.as_object().is_some_and(|m| {
+            m.len() == 1
+                && m.iter().all(|(name, strength)| {
+                    name.trim().len() >= 1
+                        && name.trim().len() <= 60
+                        && strength.as_i64().is_some_and(|n| (1..=100).contains(&n))
+                })
+        });
+        if !mood_ok {
+            issues.push(
+                "dream.mood requires one emotion name (1-60 chars) and integer intensity 1-100"
+                    .to_string(),
+            );
+        }
+    }
 }
 
 fn validate_need_deferral(val: &Value, issues: &mut Vec<String>) {

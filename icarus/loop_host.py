@@ -100,6 +100,7 @@ def make_decide_callback(
     *,
     character_id: Optional[str] = None,
     on_think: Optional[Callable[[str], None]] = None,
+    on_delta: Optional[Callable[[str], None]] = None,
 ) -> Callable[[Dict[str, Any]], Dict[str, Any]]:
     """Creates a Simulacra wake_character() `decide(request)` callback backed by an SLM."""
     grammar_text: Optional[str] = None
@@ -129,7 +130,10 @@ def make_decide_callback(
                 "temperature": temp,
                 "max_tokens": config.max_tokens,
                 "grammar": grammar_text,
+                "stream": config.streaming,
             }
+            if on_delta is not None and config.streaming:
+                call_kwargs["on_delta"] = on_delta
             freq_pen = config.frequency_penalty + (0.25 * attempt if repetition_retry else 0.0)
             pres_pen = config.presence_penalty + (0.25 * attempt if repetition_retry else 0.0)
             if freq_pen:
@@ -308,6 +312,7 @@ def main(argv: Optional[list[str]] = None) -> int:
     parser.add_argument("--model", default=None, help="Model name for the SLM endpoint")
     parser.add_argument("--full-request", action="store_true", help="Disable mobile/SLM request compaction")
     parser.add_argument("--split-cache", action="store_true", help="Use Simulacra prompt_cache_split() for KV cache reuse")
+    parser.add_argument("--no-stream", action="store_true", help="Use a single non-streaming SLM response")
     parser.add_argument("--use-grammar", action="store_true", help="Send GBNF grammar to llama-server")
     parser.add_argument("--show-think", action="store_true", help="Print private [THINK] blocks to stderr")
 
@@ -348,6 +353,8 @@ def main(argv: Optional[list[str]] = None) -> int:
         config.compact_request = False
     if args.split_cache:
         config.split_cache = True
+    if args.no_stream:
+        config.streaming = False
     if args.use_grammar:
         config.use_grammar = True
 

@@ -28,6 +28,7 @@ pub const BODY_STIMULUS_FIELDS: &[&str] = &[
     "sexual_arousal",
     "tactile_contact",
     "thermal_contact",
+    "senses",
     "musculoskeletal_soreness",
     "ocular_fatigue",
     "headache",

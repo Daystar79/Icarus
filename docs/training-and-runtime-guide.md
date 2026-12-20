@@ -16,6 +16,15 @@ What is running right now is **Tier 2 Per-Character LoRA Fine-Tuning** — an **
 - **Day-to-day memories live in Golem's SQLite database (`runtime.sqlite3`), not in retraining.** You only run the ~40-minute Tier 2 LoRA step when you want to bake a character's deeper voice, cadence, and phrasing habits into weights.
 - **Tier 1 / Tier 2 isolation:** `icarus-base-q4_k_m.gguf` stays strictly cast-agnostic (synthetic adult characters + Stage 0 replay). Per-character LoRA weights stay isolated in their own adapter/merge.
 
+### CPU and Mobile Runtime Notes
+
+- Local loopback endpoints enable split-cache requests by default. Icarus separates the slow-changing character prefix from per-turn state and asks llama.cpp to reuse the matching KV-cache prefix. Set `ICARUS_SPLIT_CACHE=0` to disable it. This reduces repeated prefill work; it does not increase token-generation throughput.
+- The Python host requests streamed completion chunks by default (`ICARUS_STREAMING=0` or `--no-stream` disables it). Chunks are delivered as they arrive and assembled before final decision validation, so applications can show generation progress while the schema and safety checks still run on the complete response.
+- Use a 64K server context for the full Golem request: `--ctx-size 65536`. Context size is a server setting, separate from Icarus's output-token ceiling. Reduce it on memory-constrained devices if the selected model and KV-cache type require too much RAM.
+- The default output ceiling is 512 tokens (`ICARUS_MAX_TOKENS` overrides it). Keep the ceiling close to the longest valid decision the app needs, since generation time scales with emitted tokens.
+- For embedded mobile inference, CPU speed is mainly determined by llama.cpp build options, model quantization, and the device's thread and memory bandwidth. The Python host only prepares requests; its optimizations cannot replace tuning the in-process native runtime on each target device.
+- `python3 -m unittest discover -s tests -v` automatically starts a CPU-only `llama-server` integration smoke test when the server binary and default Qwen3 Q4 GGUF are present. Set `ICARUS_TEST_SLM_MODEL` and `ICARUS_TEST_LLAMA_SERVER` to override their paths, or `ICARUS_RUN_LOCAL_SLM_TESTS=0` to skip the real-model test.
+
 ---
 
 ## 2. Current Selene Tier 2 LoRA Run
@@ -38,7 +47,7 @@ llama-server \
   --chat-template-file /mnt/Books/Source/Icarus/training/chat_template.jinja \
   --host 127.0.0.1 \
   --port 8080 \
-  --ctx-size 8192 \
+  --ctx-size 65536 \
   --n-gpu-layers 99 \
   --alias icarus-ministral-3b
 ```

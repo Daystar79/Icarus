@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import copy
 from datetime import datetime, timezone
 import json
 import re
@@ -149,12 +148,17 @@ FENCE_RE = re.compile(r"```(?:json)?\s*(\{.*?\})\s*```", re.DOTALL)
 
 def compact_request(req: Dict[str, Any]) -> Dict[str, Any]:
     """Strips static guidance boilerplate for faster SLM/mobile prefill while keeping live state."""
-    out = copy.deepcopy(req)
+    # Only the outer mapping and behavior_guidance are changed below. A deep
+    # copy needlessly walks and reallocates the entire (often large) live state
+    # tree on every mobile turn.
+    out = dict(req)
     out.pop("reply_guidance", None)
     bg = out.get("behavior_guidance")
     if isinstance(bg, dict):
+        bg = dict(bg)
         for key in STATIC_GUIDANCE_KEYS:
             bg.pop(key, None)
+        out["behavior_guidance"] = bg
         if not bg:
             out.pop("behavior_guidance", None)
     return out
