@@ -101,6 +101,7 @@ def make_decide_callback(
     character_id: Optional[str] = None,
     on_think: Optional[Callable[[str], None]] = None,
     on_delta: Optional[Callable[[str], None]] = None,
+    on_raw: Optional[Callable[..., None]] = None,
 ) -> Callable[[Dict[str, Any]], Dict[str, Any]]:
     """Creates a Simulacra wake_character() `decide(request)` callback backed by an SLM."""
     grammar_text: Optional[str] = None
@@ -149,6 +150,8 @@ def make_decide_callback(
                 call_kwargs["cache_prompt"] = True
 
             raw = client.chat_completion(messages, **call_kwargs)
+            if on_raw is not None:
+                on_raw(attempt + 1, raw, payload)
             decision, think, issues = parse_decision(
                 raw,
                 expected_event_id=event_id,
