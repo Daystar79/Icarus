@@ -243,20 +243,21 @@ def build_messages(
 
 
 def split_think_and_body(raw_text: str) -> Tuple[Optional[str], str, List[str]]:
-    """Extracts optional leading [THINK]...[/THINK] reasoning before the decision JSON."""
+    """Extracts optional leading [THINK]...[/THINK] or <think>...</think> reasoning before the decision JSON."""
     issues: List[str] = []
     stripped = raw_text.strip()
-    if stripped.startswith("[THINK]"):
-        end_idx = stripped.find("[/THINK]")
-        if end_idx == -1:
-            return None, stripped, ["Unclosed [THINK] block"]
-        think = stripped[len("[THINK]") : end_idx].strip()
-        body = stripped[end_idx + len("[/THINK]") :].strip()
-        if "[THINK]" in think:
-            issues.append("Nested [THINK] tag inside leading [THINK] block")
-        if "[THINK]" in body or "[/THINK]" in body:
-            issues.append("Extra [THINK] tag outside leading block")
-        return think, body, issues
+    for open_tag, close_tag in (("[THINK]", "[/THINK]"), ("<think>", "</think>")):
+        if stripped.startswith(open_tag):
+            end_idx = stripped.find(close_tag)
+            if end_idx == -1:
+                return None, stripped, [f"Unclosed {open_tag} block"]
+            think = stripped[len(open_tag) : end_idx].strip()
+            body = stripped[end_idx + len(close_tag) :].strip()
+            if open_tag in think:
+                issues.append(f"Nested {open_tag} tag inside leading {open_tag} block")
+            if open_tag in body or close_tag in body:
+                issues.append(f"Extra {open_tag} tag outside leading block")
+            return think, body, issues
     if "[THINK]" in stripped or "[/THINK]" in stripped:
         issues.append("[THINK] tag must appear only at the start of the turn")
     return None, stripped, issues
@@ -494,16 +495,55 @@ def parse_decision(
         if text_key in obj and not isinstance(obj[text_key], str):
             issues.append(f"{text_key} must be a string")
 
+    # SLM/LLM-neutral presentation normalization (recorded, never drops speech).
+    pres = obj.get("presentation")
+    if isinstance(pres, dict):
+        if "feels" in pres:
+            feels_val = pres.pop("feels")
+            if isinstance(feels_val, str) and feels_val.strip() and not pres.get("emotion"):
+                pres["emotion"] = feels_val
+        for beat_key in ("does", "emotion", "tell"):
+            raw_beat = pres.get(beat_key)
+            if isinstance(raw_beat, str) and "*" in raw_beat:
+                pres[beat_key] = " ".join(raw_beat.replace("*", "").split())
+        raw_says = pres.get("says")
+        if isinstance(raw_says, str) and "*" in raw_says:
+            rest = raw_says
+            lifted: List[str] = []
+            while True:
+                m = re.match(r"^\s*\*([^*\n]+)\*\s*", rest)
+                if not m:
+                    break
+                inner = m.group(1).strip()
+                if inner:
+                    lifted.append(inner)
+                rest = rest[m.end() :]
+            if lifted and not (isinstance(pres.get("does"), str) and pres["does"].strip()):
+                pres["does"] = " ".join(lifted)
+            if "*" in rest:
+                rest = re.sub(r"\*([^*\n]+)\*", r"\1", rest).replace("*", "")
+            pres["says"] = rest.strip()
+
     appraisal = obj.get("appraisal")
     if appraisal is not None:
         if not isinstance(appraisal, dict):
             issues.append("appraisal must be an object")
         else:
-            for key, val in appraisal.items():
+            for key in list(appraisal.keys()):
+                val = appraisal[key]
                 if key not in VALID_APPRAISAL_KEYS:
-                    issues.append(f"Invalid appraisal key: {key}")
-                elif isinstance(val, bool) or not isinstance(val, (int, float)) or not (0 <= val <= 100):
+                    appraisal.pop(key, None)
+                    continue
+                if isinstance(val, str):
+                    try:
+                        val = float(val.strip())
+                    except ValueError:
+                        issues.append(f"Appraisal {key} out of range 0..100: {val!r}")
+                        continue
+                if isinstance(val, bool) or not isinstance(val, (int, float)):
                     issues.append(f"Appraisal {key} out of range 0..100: {val!r}")
+                else:
+                    appraisal[key] = max(0.0, min(100.0, float(val)))
 
     activity = obj.get("activity")
     activity_op: Optional[str] = None

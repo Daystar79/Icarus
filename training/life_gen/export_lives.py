@@ -118,6 +118,7 @@ def export_life_runs(
     include_think: bool = True,
     completed_only: bool = True,
     simulacra_dir: Path = DEFAULT_SIMULACRA_DIR,
+    v2: bool = False,
 ) -> Tuple[List[Dict[str, Any]], Dict[str, Any]]:
     rng = random.Random(seed)
     projector = load_projector(simulacra_dir)
@@ -191,7 +192,17 @@ def export_life_runs(
 
                 use_compact = rng.random() < compact_ratio
                 user_req = compact_request(base_req) if use_compact else base_req
-                sys_prompt = SYSTEM_PROMPT_COMPACT if use_compact else SYSTEM_PROMPT_FULL
+                if v2:
+                    from icarus.decision import (
+                        SYSTEM_PROMPT_COMPACT as V2_COMPACT,
+                        SYSTEM_PROMPT_FULL as V2_FULL,
+                    )
+                    from upgrade_dataset_v2 import convert_decision as v2_convert_decision
+                    sys_prompt = V2_COMPACT if use_compact else V2_FULL
+                    export_dec = v2_convert_decision(dec, Counter())
+                else:
+                    sys_prompt = SYSTEM_PROMPT_COMPACT if use_compact else SYSTEM_PROMPT_FULL
+                    export_dec = dec
 
                 char_id = (
                     dec.get("character_id")
@@ -203,14 +214,15 @@ def export_life_runs(
                 event_kind = str((req.get("event") or {}).get("kind", "unknown"))
 
                 think = think_map.get((str(char_id), event_id), "")
-                assistant_content = json.dumps(dec, ensure_ascii=False)
-                if think:
+                assistant_content = json.dumps(export_dec, ensure_ascii=False)
+                if think and include_think and not v2:
                     assistant_content = f"[THINK]{think}[/THINK]{assistant_content}"
 
                 user_content = json.dumps(user_req, ensure_ascii=False)
                 req_lengths.append(len(user_content))
                 kind_counts[event_kind] += 1
                 for k in (
+                    "presentation",
                     "reply",
                     "experience",
                     "activity",
@@ -219,10 +231,14 @@ def export_life_runs(
                     "remember",
                     "dream",
                     "notebook",
+                    "learning",
                     "goal_events",
+                    "motivation_events",
+                    "plans",
+                    "dialect",
                     "appraisal",
                 ):
-                    if k in dec and dec[k]:
+                    if k in export_dec and export_dec[k]:
                         field_counts[k] += 1
                 bc = dec.get("body_check")
                 if isinstance(bc, dict):
@@ -269,6 +285,7 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     parser.add_argument("--compact-ratio", type=float, default=0.75)
     parser.add_argument("--seed", type=int, default=42)
     parser.add_argument("--no-think", action="store_true")
+    parser.add_argument("--v2", action="store_true", help="Export using v2 contract (presentation first, no [THINK], drop host-filled IDs).")
     parser.add_argument("--include-incomplete", action="store_true")
     parser.add_argument("--simulacra-dir", type=Path, default=DEFAULT_SIMULACRA_DIR)
     args = parser.parse_args(argv)
@@ -277,9 +294,10 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
         args.runs_dir,
         compact_ratio=args.compact_ratio,
         seed=args.seed,
-        include_think=not args.no_think,
+        include_think=(not args.no_think and not args.v2),
         completed_only=not args.include_incomplete,
         simulacra_dir=args.simulacra_dir,
+        v2=args.v2,
     )
     args.out.parent.mkdir(parents=True, exist_ok=True)
     with args.out.open("w", encoding="utf-8") as fh:

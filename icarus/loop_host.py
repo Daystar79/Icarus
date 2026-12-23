@@ -189,12 +189,20 @@ def make_decide_callback(
                     return fallback_decision
 
             last_issues = issues
-            messages.append({"role": "assistant", "content": raw})
+            _think, body_only, _ = split_think_and_body(raw)
+            retry_assistant = body_only if body_only.strip() else raw
+            messages.append({"role": "assistant", "content": retry_assistant})
+            stage_hint = (
+                " Keep presentation.says as plain spoken words with NO asterisks (*) or stage directions; "
+                "put actions in presentation.does, visible feelings in presentation.emotion, and bodily tells in presentation.tell."
+                if any("stage_placement" in i for i in issues)
+                else ""
+            )
             messages.append(
                 {
                     "role": "user",
                     "content": (
-                        f"Your previous JSON failed validation: {'; '.join(issues)}. "
+                        f"Your previous JSON failed validation: {'; '.join(issues)}.{stage_hint} "
                         f'Respond with ONLY one valid JSON object whose "id" is "{event_id}".'
                     ),
                 }

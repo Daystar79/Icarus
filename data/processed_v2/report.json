@@ -1,0 +1,35 @@
+{
+  "input": "/mnt/Books/Source/Icarus/training_data/life_runs_combined.jsonl",
+  "out_dir": "/mnt/Books/Source/Icarus/data/processed_v2",
+  "dry_run": false,
+  "train_rows": 3067,
+  "val_rows": 161,
+  "stats": {
+    "converted_reply_to_presentation": 1034,
+    "dropped_character_id": 3228,
+    "dropped_id": 3228,
+    "input_rows": 3228,
+    "kept": 3228,
+    "presentation_first": 1034,
+    "stripped_think_prefix": 3228
+  },
+  "top_level_keys": {
+    "body_check": 3228,
+    "action": 1979,
+    "behavior": 1871,
+    "experience": 1401,
+    "appraisal": 1172,
+    "presentation": 1034,
+    "activity": 684,
+    "goal_events": 663,
+    "need_deferral": 612,
+    "dream": 238,
+    "outcome": 51,
+    "waking_dream": 28,
+    "remember": 15
+  },
+  "presentation_keys": {
+    "says": 1029,
+    "does": 982
+  }
+}

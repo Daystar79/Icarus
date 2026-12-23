@@ -53,8 +53,20 @@ class IcarusConfig:
     dry_allowed_length: int = field(
         default_factory=lambda: int(os.environ.get("ICARUS_DRY_ALLOWED_LENGTH", "6"))
     )
+    dry_base: Optional[float] = field(
+        default_factory=lambda: float(os.environ["ICARUS_DRY_BASE"]) if "ICARUS_DRY_BASE" in os.environ else None
+    )
+    top_k: Optional[int] = field(
+        default_factory=lambda: int(os.environ["ICARUS_TOP_K"]) if "ICARUS_TOP_K" in os.environ else None
+    )
+    top_p: Optional[float] = field(
+        default_factory=lambda: float(os.environ["ICARUS_TOP_P"]) if "ICARUS_TOP_P" in os.environ else None
+    )
+    repeat_penalty: Optional[float] = field(
+        default_factory=lambda: float(os.environ["ICARUS_REPEAT_PENALTY"]) if "ICARUS_REPEAT_PENALTY" in os.environ else None
+    )
     max_tokens: int = field(
-        default_factory=lambda: int(os.environ.get("ICARUS_MAX_TOKENS", "512"))
+        default_factory=lambda: int(os.environ.get("ICARUS_MAX_TOKENS", "1536"))
     )
     timeout_seconds: float = field(
         default_factory=lambda: float(os.environ.get("ICARUS_TIMEOUT_SECONDS", "120"))
@@ -69,7 +81,7 @@ class IcarusConfig:
         default_factory=lambda: os.environ.get("ICARUS_STREAMING", "1") != "0"
     )
     use_grammar: bool = field(
-        default_factory=lambda: os.environ.get("ICARUS_USE_GRAMMAR", "0") == "1"
+        default_factory=lambda: os.environ.get("ICARUS_USE_GRAMMAR", "1") != "0"
     )
     check_repetition: bool = field(
         default_factory=lambda: os.environ.get("ICARUS_CHECK_REPETITION", "0") == "1"
