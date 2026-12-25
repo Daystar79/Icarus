@@ -1,14 +1,20 @@
 # GBNF grammar for llama.cpp constrained decoding of Simulacra resolve() decisions.
 # Generated from icarus.contract.render_golem_decision_gbnf().
-# Allows an optional leading [THINK]...[/THINK] block (including `[` characters inside)
-# followed by a top-level Simulacra decision JSON object with typed valid decision keys.
+# A top-level Simulacra decision JSON object with typed valid decision keys.
+# No think invitation: live turns never ask for private reasoning (B5);
+# split_think_and_body still parses it for offline teacher-model data.
+# "id" is optional because the host fills it.
 
-root           ::= think? ws decision-obj ws
-think          ::= "[THINK]" think-char* "[/THINK]"
-think-char     ::= [^[] | "[" [^/] | "[/" [^T] | "[/T" [^H] | "[/TH" [^I] | "[/THI" [^N] | "[/THIN" [^K] | "[/THINK" [^\]]
+root           ::= ws ( presentation-decision | plain-decision ) ws
 
-decision-obj   ::= "{" ws "\"id\"" ws ":" ws string ( ws "," ws decision-pair )* ws "}"
-decision-pair  ::= "\"character_id\"" ws ":" ws string | "\"action\"" ws ":" ws string | "\"outcome\"" ws ":" ws string | "\"reply\"" ws ":" ws string | "\"body_check\"" ws ":" ws body-check-obj | "\"appraisal\"" ws ":" ws appraisal-obj | "\"experience\"" ws ":" ws object | "\"activity\"" ws ":" ws activity-obj | "\"behavior\"" ws ":" ws behavior-obj | "\"goal_events\"" ws ":" ws object | "\"motivation_events\"" ws ":" ws object | "\"plans\"" ws ":" ws array | "\"learning\"" ws ":" ws object | "\"remember\"" ws ":" ws ( object | array ) | "\"dialect\"" ws ":" ws value | "\"dream\"" ws ":" ws value | "\"notebook\"" ws ":" ws value | "\"need_deferral\"" ws ":" ws ( object | array )
+# A decision uses either "presentation" (never together with legacy "reply").
+presentation-decision ::= "{" ws ( core-pair ( ws "," ws core-pair )* ws "," ws )? "\"presentation\"" ws ":" ws presentation-obj ( ws "," ws core-pair )* ws "}"
+plain-decision        ::= "{" ws ( plain-pair ( ws "," ws plain-pair )* )? ws "}"
+core-pair  ::= "\"id\"" ws ":" ws string | "\"character_id\"" ws ":" ws string | "\"action\"" ws ":" ws string | "\"outcome\"" ws ":" ws string | "\"body_check\"" ws ":" ws body-check-obj | "\"appraisal\"" ws ":" ws appraisal-obj | "\"experience\"" ws ":" ws experience-obj | "\"activity\"" ws ":" ws activity-obj | "\"behavior\"" ws ":" ws behavior-obj | "\"focus\"" ws ":" ws value | "\"goal_events\"" ws ":" ws goal-events-obj | "\"motivation_events\"" ws ":" ws motivation-events-obj | "\"plans\"" ws ":" ws array | "\"learning\"" ws ":" ws object | "\"remember\"" ws ":" ws ( remember-obj | remember-arr ) | "\"dialect\"" ws ":" ws value | "\"dream\"" ws ":" ws value | "\"notebook\"" ws ":" ws value | "\"need_deferral\"" ws ":" ws ( need-deferral-obj | need-deferral-arr )
+plain-pair ::= core-pair | "\"reply\"" ws ":" ws string
+
+presentation-obj  ::= "{" ws ( presentation-pair ( ws "," ws presentation-pair )* )? ws "}"
+presentation-pair ::= "\"does\"" ws ":" ws single-line-string | "\"emotion\"" ws ":" ws single-line-string | "\"tell\"" ws ":" ws single-line-string | "\"says\"" ws ":" ws string
 
 body-check-obj ::= "{" ws "\"ate\"" ws ":" ws boolean ws "," ws "\"slept\"" ws ":" ws boolean ws "," ws "\"sensation\"" ws ":" ws sensation-val ws "}"
 sensation-val  ::= "\"none\"" | "\"felt\""
@@ -23,6 +29,33 @@ activity-op    ::= "\"start\"" | "\"complete\"" | "\"extend\"" | "\"interrupt\""
 behavior-obj   ::= "{" ws "\"choice\"" ws ":" ws behavior-choice ( ws "," ws pair )* ws "}"
 behavior-choice ::= "\"select\"" | "\"continue\"" | "\"interrupt\"" | "\"refuse\"" | "\"defer\"" | "\"withdraw\"" | "\"propose\"" | "\"inactive\""
 
+need-deferral-arr ::= "[" ws ( need-deferral-obj ( ws "," ws need-deferral-obj )* )? ws "]"
+need-deferral-obj ::= "{" ws "\"need\"" ws ":" ws pressing-need-val ws "," ws "\"reason\"" ws ":" ws string ws "}"
+pressing-need-val ::= "\"sleep_debt\"" | "\"hunger\"" | "\"fatigue\""
+
+remember-arr   ::= "[" ws ( remember-obj ( ws "," ws remember-obj )* )? ws "]"
+remember-obj   ::= "{" ws ( remember-pair ( ws "," ws remember-pair )* )? ws "}"
+remember-pair  ::= "\"id\"" ws ":" ws string | "\"kind\"" ws ":" ws remember-kind | "\"summary\"" ws ":" ws string | "\"reason\"" ws ":" ws string | "\"cues\"" ws ":" ws ( string | string-arr ) | "\"at\"" ws ":" ws string | "\"emotional_intensity\"" ws ":" ws number | "\"physical_intensity\"" ws ":" ws number | "\"remember_by_choice\"" ws ":" ws boolean
+remember-kind  ::= "\"detailed\"" | "\"footnote\"" | "\"dream\""
+
+experience-obj  ::= "{" ws ( experience-pair ( ws "," ws experience-pair )* )? ws "}"
+experience-pair ::= "\"stimulus\"" ws ":" ws object | "\"appraisal\"" ws ":" ws appraisal-obj | "\"food_intake\"" ws ":" ws number | "\"summary\"" ws ":" ws string | "\"note\"" ws ":" ws string
+
+goal-events-obj  ::= "{" ws ( goal-event-pair ( ws "," ws goal-event-pair )* )? ws "}"
+goal-event-pair  ::= string ws ":" ws goal-event-entry
+goal-event-entry ::= "{" ws "\"evidence\"" ws ":" ws nonempty-string ws "," ws goal-field-pair ( ws "," ws goal-field-pair )* ws "}"
+goal-field-pair  ::= "\"choice\"" ws ":" ws goal-choice | "\"status\"" ws ":" ws goal-status | "\"progress\"" ws ":" ws string | "\"motivation\"" ws ":" ws string | "\"objective\"" ws ":" ws string | "\"commitment\"" ws ":" ws string | "\"horizon\"" ws ":" ws string
+goal-choice      ::= "\"pursued\"" | "\"passed\"" | "\"prevented\""
+goal-status      ::= "\"active\"" | "\"blocked\"" | "\"abandoned\"" | "\"dormant\"" | "\"completed\""
+
+motivation-events-obj  ::= "{" ws ( motivation-event-pair ( ws "," ws motivation-event-pair )* )? ws "}"
+motivation-event-pair  ::= string ws ":" ws motivation-event-entry
+motivation-event-entry ::= "{" ws "\"evidence\"" ws ":" ws nonempty-string ws "," ws motivation-field-pair ( ws "," ws motivation-field-pair )* ws "}"
+motivation-field-pair  ::= "\"reason\"" ws ":" ws string | "\"strength\"" ws ":" ws number | "\"status\"" ws ":" ws motivation-status
+motivation-status      ::= "\"active\"" | "\"dormant\"" | "\"abandoned\""
+
+string-arr     ::= "[" ws ( string ( ws "," ws string )* )? ws "]"
+
 object         ::= "{" ws ( pair ( ws "," ws pair )* )? ws "}"
 pair           ::= string ws ":" ws value
 
@@ -31,6 +64,8 @@ array          ::= "[" ws ( value ( ws "," ws value )* )? ws "]"
 boolean        ::= "true" | "false"
 value          ::= object | array | string | number | boolean | "null"
 
+single-line-string ::= "\"" ( [^"\\\x7F\x00-\x1F] | "\\" ( ["\\/bft] | "u" [0-9a-fA-F]{4} ) )* "\""
+nonempty-string    ::= "\"" ( [^"\\\x7F\x00-\x1F] | "\\" ( ["\\/bfnrt] | "u" [0-9a-fA-F]{4} ) )+ "\""
 string         ::= "\"" ( [^"\\\x7F\x00-\x1F] | "\\" ( ["\\/bfnrt] | "u" [0-9a-fA-F]{4} ) )* "\""
 number         ::= "-"? ( "0" | [1-9] [0-9]* ) ( "." [0-9]+ )? ( [eE] [+-]? [0-9]+ )?
 ws             ::= [ \t\n\r]?

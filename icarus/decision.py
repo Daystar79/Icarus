@@ -487,12 +487,12 @@ def parse_decision(
     # SLM/LLM-neutral presentation normalization (recorded, never drops speech).
     pres = obj.get("presentation")
     if isinstance(pres, dict):
-        if "emotion" in pres:
-            emo_val = pres.pop("emotion")
-            if isinstance(emo_val, str) and emo_val.strip() and not pres.get("feels"):
-                pres["feels"] = emo_val
-                repairs.append("converted legacy presentation.emotion to presentation.feels")
-        for beat_key in ("does", "feels", "tell"):
+        if "feels" in pres:
+            feels_val = pres.pop("feels")
+            if isinstance(feels_val, str) and feels_val.strip() and not pres.get("emotion"):
+                pres["emotion"] = feels_val
+                repairs.append("converted legacy presentation.feels to presentation.emotion")
+        for beat_key in ("does", "emotion", "tell"):
             raw_beat = pres.get(beat_key)
             if isinstance(raw_beat, str) and "*" in raw_beat:
                 pres[beat_key] = " ".join(raw_beat.replace("*", "").split())

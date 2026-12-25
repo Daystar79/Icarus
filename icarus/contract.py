@@ -248,60 +248,11 @@ def is_valid_somatic_location(location: str) -> bool:
 
 
 def render_golem_decision_gbnf() -> str:
-    """Renders the canonical GBNF grammar for llama.cpp constrained Simulacra decisions."""
-    return (
-        "# GBNF grammar for llama.cpp constrained decoding of Simulacra resolve() decisions.\n"
-        "# Generated from icarus.contract.render_golem_decision_gbnf().\n"
-        "# Allows an optional leading [THINK]...[/THINK] block (including `[` characters inside)\n"
-        "# followed by a top-level Simulacra decision JSON object with typed valid decision keys.\n"
-        "\n"
-        "root           ::= think? ws decision-obj ws\n"
-        'think          ::= "[THINK]" think-char* "[/THINK]"\n'
-        'think-char     ::= [^[] | "[" [^/] | "[/" [^T] | "[/T" [^H] | "[/TH" [^I] | "[/THI" [^N] | "[/THIN" [^K] | "[/THINK" [^\\]]\n'
-        "\n"
-        'decision-obj   ::= "{" ws "\\"id\\"" ws ":" ws string ( ws "," ws decision-pair )* ws "}"\n'
-        "decision-pair  ::= "
-        '"\\"character_id\\"" ws ":" ws string '
-        '| "\\"action\\"" ws ":" ws string '
-        '| "\\"outcome\\"" ws ":" ws string '
-        '| "\\"reply\\"" ws ":" ws string '
-        '| "\\"body_check\\"" ws ":" ws body-check-obj '
-        '| "\\"appraisal\\"" ws ":" ws appraisal-obj '
-        '| "\\"experience\\"" ws ":" ws object '
-        '| "\\"activity\\"" ws ":" ws activity-obj '
-        '| "\\"behavior\\"" ws ":" ws behavior-obj '
-        '| "\\"goal_events\\"" ws ":" ws object '
-        '| "\\"motivation_events\\"" ws ":" ws object '
-        '| "\\"plans\\"" ws ":" ws array '
-        '| "\\"learning\\"" ws ":" ws object '
-        '| "\\"remember\\"" ws ":" ws ( object | array ) '
-        '| "\\"dialect\\"" ws ":" ws value '
-        '| "\\"dream\\"" ws ":" ws value '
-        '| "\\"notebook\\"" ws ":" ws value '
-        '| "\\"need_deferral\\"" ws ":" ws ( object | array )\n'
-        "\n"
-        'body-check-obj ::= "{" ws "\\"ate\\"" ws ":" ws boolean ws "," ws "\\"slept\\"" ws ":" ws boolean ws "," ws "\\"sensation\\"" ws ":" ws sensation-val ws "}"\n'
-        'sensation-val  ::= "\\"none\\"" | "\\"felt\\""\n'
-        "\n"
-        'appraisal-obj  ::= "{" ws ( appraisal-pair ( ws "," ws appraisal-pair )* )? ws "}"\n'
-        'appraisal-pair ::= appraisal-key ws ":" ws number\n'
-        'appraisal-key  ::= "\\"interest\\"" | "\\"attraction\\"" | "\\"disgust\\"" | "\\"unease\\"" | "\\"uncertainty\\""\n'
-        "\n"
-        'activity-obj   ::= "{" ws "\\"op\\"" ws ":" ws activity-op ( ws "," ws pair )* ws "}"\n'
-        'activity-op    ::= "\\"start\\"" | "\\"complete\\"" | "\\"extend\\"" | "\\"interrupt\\"" | "\\"resume\\""\n'
-        "\n"
-        'behavior-obj   ::= "{" ws "\\"choice\\"" ws ":" ws behavior-choice ( ws "," ws pair )* ws "}"\n'
-        'behavior-choice ::= "\\"select\\"" | "\\"continue\\"" | "\\"interrupt\\"" | "\\"refuse\\"" | "\\"defer\\"" | "\\"withdraw\\"" | "\\"propose\\"" | "\\"inactive\\""\n'
-        "\n"
-        'object         ::= "{" ws ( pair ( ws "," ws pair )* )? ws "}"\n'
-        'pair           ::= string ws ":" ws value\n'
-        "\n"
-        'array          ::= "[" ws ( value ( ws "," ws value )* )? ws "]"\n'
-        "\n"
-        'boolean        ::= "true" | "false"\n'
-        'value          ::= object | array | string | number | boolean | "null"\n'
-        "\n"
-        'string         ::= "\\"" ( [^"\\\\\\x7F\\x00-\\x1F] | "\\\\" ( ["\\\\/bfnrt] | "u" [0-9a-fA-F]{4} ) )* "\\""\n'
-        'number         ::= "-"? ( "0" | [1-9] [0-9]* ) ( "." [0-9]+ )? ( [eE] [+-]? [0-9]+ )?\n'
-        "ws             ::= [ \\t\\n\\r]?\n"
-    )
+    """Renders the canonical GBNF grammar for llama.cpp constrained Simulacra decisions.
+
+    Kept byte-for-byte identical to SimulacraRust/crates/icarus-host/gbnf/golem_decision.gbnf.
+    """
+    from pathlib import Path
+
+    gbnf_path = Path(__file__).resolve().parent / "gbnf" / "golem_decision.gbnf"
+    return gbnf_path.read_text(encoding="utf-8")
