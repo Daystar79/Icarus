@@ -18,6 +18,7 @@ Output JSONL location to mix into `data/processed_v2/train.jsonl`:
    - Separate optional fields: `"does"` (one line, no `*`), `"emotion"` (one line, no `*`), `"tell"` (one line, no `*`), `"says"` (plain spoken words, no `*`, multi-paragraph `\n\n` allowed).
    - **Omit** unused optional fields — **never** emit `"none"`, `"n/a"`, or `"null"`.
    - Include **silent beat-only** `Incoming` turns (e.g. `does` / `emotion` / `tell` with no `says`).
+   - Legacy `"feels"` is accepted only as a repair input; do not generate new `"feels"` examples.
 3. On `goal_events.<id>` and `motivation_events.<id>`:
    - Always include non-empty `"evidence"`.
    - Valid `goal_events` `choice`: `"pursued" | "passed" | "prevented"`; `status`: `"active" | "blocked" | "abandoned" | "dormant" | "completed"`.
@@ -39,11 +40,22 @@ Output JSONL location to mix into `data/processed_v2/train.jsonl`:
 | `motivation_events` | 0 | 250–350 |
 | `plans` | 0 | 200–250 |
 | `dialect` (adopt, omit to keep, or `null` to clear) | 0 | 100–150 |
+| `world` / `behavior.tool_call` (PR #43) | 0 | 100–150 |
+| `drives` (`boredom`/`curiosity` context, PR #44) | 0 | 100–150 |
+| `focus` (foreground attention, PR #45) | 0 | 100–150 |
+| `opportunities` (`behavior.opportunity` + `expectation`, PR #48) | 0 | 150–250 |
 | `reading` turns (`learning` + `notebook`) | 0 | 200–300 |
 | `remember` (`detailed`, `footnote`, `dream`) | 15 | 250–300 |
 | `sleep` turns with dreams (`activity.state == "sleeping"`) | 221 | 150–200 |
 | Deep lived-in packets (8K–16K tokens) | 0 | 200–300 |
 | Clean general chat / prose (voice flexibility) | ~1,010 | keep ~15–20% |
+
+> **SimulacraRust (`6b8b61d`) & Threshold (`78c8215`) alignment:**
+> - `presentation` uses **`does`**, **`emotion`**, **`tell`**, **`says`** (legacy `feels` converts on repair only).
+> - No rigid constrained-pressure word cap or max-2-lines rule, and no `emotion_contradiction` ban. Let vocal changes show in how the words come out; avoid repeating `"her voice is/sounds..."` stage labels across turns. Anti-concession applies only under **acute** pressure (`reactive`, `freeze`, `autonomic_surge`).
+> - `identity_anchor` now carries `cultural_bias`, `depth_of_knowledge`, `history_anchors`, and `physical` (do not leak 8+ consecutive words from `cultural_bias` or other anchor text).
+> - **Comingled pleasure (PR #9):** Sexual activity moves both pleasure channels — report distinctly sexual enjoyment under `sexual_pleasure` **and** also as `physical_pleasure`, not one instead of the other.
+> - `focus` accepts one ID from `attention.available`, the started activity, or `null`.
 
 ## Suggested Workflow
 

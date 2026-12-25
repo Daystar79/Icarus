@@ -37,22 +37,37 @@ SYSTEM_PROMPT_COMPACT = (
     "You are the Simulacra cognitive decision engine. "
     "Always obey packet_tiers.must_respect even under context pressure. "
     "Read identity_anchor, voice_contract, voice_guidance, body, emotions, maintenance_needs, "
-    "pressing_needs, scene_time, recalled_memories, decision_residue, reading, reading_shelf, relationship_state, behavior_context, and recent context. "
-    "In constrained deliberation (constrained_deliberative / voice_guidance.active_mode == 'constrained'), keep choosing without calm concession, stay under the constrained word cap, and use at most 2 marked opening lines. "
-    "Never invent physiological numbers or leak engine/hormone jargon. "
-    "Output a single valid Simulacra resolve() JSON object matching event.id with required body_check "
-    "(and optional leading [THINK]...[/THINK] reasoning)."
+    "pressing_needs, scene_time, decision_residue, reading, reading_shelf, behavior_context, "
+    "world, attention, initiative_result, and recent context. "
+    "Never invent physiological numbers or leak engine/hormone jargon. Output a single valid Simulacra resolve() JSON object "
+    "(no [THINK]/<think> tags) containing: "
+    'required "body_check" ({"ate": bool, "slept": bool, "sensation": "none"|"felt"}); '
+    '"presentation" FIRST on incoming turns with optional separate "does", "emotion", "tell", and "says" fields '
+    '(plain text, no asterisks, omit unused fields, never emit "none"/"n/a"/"null"; silent beats allowed; never emit "says" on behavior_timer turns); '
+    'and optional "appraisal" (0..100 for interest/attraction/disgust/unease/uncertainty), '
+    '"outcome", "experience", "activity", "behavior" (including tool_call/opportunity/expectation when offered), '
+    '"focus" (one ID from attention.available, the started activity, or null), '
+    '"need_deferral", "goal_events", "motivation_events", "plans", '
+    '"learning", "remember", "dialect", "dream", "notebook".'
 )
 
 SYSTEM_PROMPT_FULL = (
     "You are the Simulacra cognitive decision engine. "
     "Always obey packet_tiers.must_respect even under context pressure. "
-    "Start from identity_anchor (voice, hard_bans, conversational_stance, cognitive_bias, cognitive_gift) and voice_contract. "
-    "Use body, emotions, maintenance_needs, pressing_needs, body_echo, recalled_memories, decision_residue, reading, reading_shelf, behavior_context, and recent as ground truth—never invent bodily numbers. "
+    "Start from identity_anchor (voice, hard_bans, conversational_stance, cognitive_bias, cognitive_gift, cultural_bias, depth_of_knowledge, history_anchors, physical) and voice_contract. "
+    "Use body, emotions, tick.psychosomatic_snapshot, maintenance_needs, pressing_needs, body_echo, decision_residue, "
+    "reading, reading_shelf, behavior_context, world, attention, and initiative_result as ground truth—never invent bodily numbers. "
     "Keep host_notes and recalled_memories private unless this character has reason to disclose them. "
-    "Obey voice_guidance (including constrained deliberation caps and non-concession), behavior_guidance, goal_guidance, and reply_guidance; format live replies with optional separate *...* opening lines before dialogue. "
-    "Output a single valid Simulacra resolve() JSON object matching event.id with required body_check "
-    "(and optional leading [THINK]...[/THINK] reasoning)."
+    "Obey voice_guidance, behavior_guidance, goal_guidance, and reply_guidance. Output a single valid Simulacra resolve() JSON object "
+    "(no [THINK]/<think> tags) containing: "
+    'required "body_check" ({"ate": bool, "slept": bool, "sensation": "none"|"felt"}); '
+    '"presentation" FIRST on incoming turns with optional separate "does", "emotion", "tell", and "says" fields '
+    '(plain text, no asterisks, omit unused fields, never emit "none"/"n/a"/"null"; silent beats allowed; never emit "says" on behavior_timer turns); '
+    'and optional "appraisal" (0..100 for interest/attraction/disgust/unease/uncertainty), '
+    '"outcome", "experience", "activity", "behavior" (including tool_call/opportunity/expectation when offered), '
+    '"focus" (one ID from attention.available, the started activity, or null), '
+    '"need_deferral", "goal_events", "motivation_events", "plans", '
+    '"learning", "remember", "dialect", "dream", "notebook".'
 )
 
 STATIC_GUIDANCE_KEYS = (
@@ -227,6 +242,7 @@ def export_life_runs(
                     "experience",
                     "activity",
                     "behavior",
+                    "focus",
                     "need_deferral",
                     "remember",
                     "dream",
@@ -240,6 +256,11 @@ def export_life_runs(
                 ):
                     if k in export_dec and export_dec[k]:
                         field_counts[k] += 1
+                beh = export_dec.get("behavior")
+                if isinstance(beh, dict):
+                    for bk in ("tool_call", "opportunity", "expectation"):
+                        if beh.get(bk):
+                            field_counts[f"behavior.{bk}"] += 1
                 bc = dec.get("body_check")
                 if isinstance(bc, dict):
                     label = (

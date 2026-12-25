@@ -149,11 +149,13 @@ def _drain_pending(
         last_err: Optional[Exception] = None
 
         event_kind = str((pending.get("event") or {}).get("kind") or "")
+        is_behavior_timer = (pending.get("event") or {}).get("trigger") == "behavior_timer"
+        turn_phase_hint = "behavior_timer" if is_behavior_timer else phase_hint
         for attempt in range(max_retries + 1):
             try:
                 raw_decision = teacher.decide_turn(
                     packet,
-                    phase_hint=phase_hint,
+                    phase_hint=turn_phase_hint,
                     day_index=day_index,
                     retry_feedback=retry_feedback,
                 )
@@ -162,12 +164,19 @@ def _drain_pending(
                 if isinstance(decision.get("_think"), str):
                     think_text = decision.pop("_think").strip()
 
-                if attempt < max_retries:
-                    if not think_text:
+                if is_behavior_timer and ("presentation" in decision or "reply" in decision):
+                    if attempt < max_retries:
                         raise ValueError(
-                            "Missing required '_think' string (1-3 sentences of private in-character arbitration). "
-                            "Include '_think' in your JSON."
+                            "On behavior_timer turns, omit 'presentation' and 'reply' completely. "
+                            "Use 'behavior' ({choice: 'select'|'continue'|'interrupt'|'refuse'|'defer'|'withdraw'|'propose'|'inactive', ...}) "
+                            "and optional private 'action'/'outcome' instead."
                         )
+                    # Final safety net on exhausted retries so offline life generation does not stall
+                    # on a stray presentation/reply object; export_lives stays clean.
+                    decision.pop("presentation", None)
+                    decision.pop("reply", None)
+
+                if attempt < max_retries:
                     if event_kind == "incoming":
                         app = decision.get("appraisal")
                         if not isinstance(app, dict) or not app:

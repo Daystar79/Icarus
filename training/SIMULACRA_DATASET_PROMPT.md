@@ -1,111 +1,93 @@
-# Simulacra / Golem Simulation Dataset Prompt (Ministral 3 3B)
+# Simulacra / Icarus Simulation Dataset Prompt (v2 Contract)
 
-**Target Model:** `mistralai/Ministral-3-3B-Base-2512` (text tower, Apache 2.0)  
-**Goal:** Fine-tune the SLM to act directly as the **Simulacra cognitive decision engine** inside the Golem persistent loop (`scripts/golem_loop.py`), taking a `pending` request JSON and returning a valid `resolve` decision JSON (with optional `[THINK]...[/THINK]` private reasoning).
+**Authoritative Runtimes:**
+- **`SimulacraRust`** (`/mnt/Books/Source/SimulacraRust`, HEAD `6b8b61d`) — Rust cognitive loop, `icarus-host`, `golem_decision.gbnf`, `docs/decisions.md`
+- **`Threshold`** (`/mnt/Books/Source/Threshold`, HEAD `78c8215`) — Desktop/UI host bound to `SimulacraRust`
+- **`Simulacra`** (`/mnt/Books/Source/Simulacra`) — Framework docs & Python reference
+
+**Goal:** Generate clean v2 synthetic roleplay and life-loop data so Icarus Epoch 2 speaks the exact `SimulacraRust` + `Threshold` decision contract out of the box.
 
 ---
 
 ## 1. Authoritative Contracts (Read First)
 
-Treat `/mnt/Books/Source/Simulacra` as the single source of truth:
-
-- **Pipeline & Invariants:** `/mnt/Books/Source/Simulacra/Framework/CognitivePipeline.md` (Version 2.1)
-- **LLM/SLM Contract & Packet Tiers:** `/mnt/Books/Source/Simulacra/Framework/LLM_SLM_CONTRACT.md`
-- **Live Snapshot Schema:** `/mnt/Books/Source/Simulacra/Framework/Schemas/psychosomatic_state.json`
-- **Character Card & Log Templates:** `/mnt/Books/Source/Simulacra/Characters/_template.yaml` and `Characters/_log_template.yaml` (schema_version 2)
-- **Persistent Loop & Decision Contract:** `/mnt/Books/Source/Simulacra/scripts/golem_loop.py` (`pending_request`, `advance`, `resolve`, `copied_card_field`)
-- **Host / Rendering Rules:** `/mnt/Books/Source/Simulacra/SKILL.md`, `/mnt/Books/Source/Simulacra/Muse.AI/SKILL.md`, and `/mnt/Books/Source/Simulacra/Muse.AI/rendering-regressions.md`
-- **Anatomy & Zones:** `/mnt/Books/Source/Simulacra/Framework/Mechanics/humanity.md`
+- **Rust Host Prompts & Validator:** `/mnt/Books/Source/SimulacraRust/crates/icarus-host/src/decision.rs`
+- **Turn-Scoped Contract & GBNF:** `/mnt/Books/Source/SimulacraRust/crates/icarus-host/src/contract.rs` and `gbnf/golem_decision.gbnf`
+- **Architectural Decisions:** `/mnt/Books/Source/SimulacraRust/docs/decisions.md`
+- **Body Feedback & Pleasure Guidance:** `/mnt/Books/Source/SimulacraRust/crates/simulacra-loop/src/projection/guidance.rs`
+- **Identity Anchor Keys:** `/mnt/Books/Source/SimulacraRust/crates/simulacra-loop/src/cache.rs`
+- **Epoch 2 Gap Targets:** `training/EPOCH2_DATA_SPEC.md`
 
 ---
 
-## 2. Responsibility Boundary (What the SLM Does vs. Golem)
+## 2. Responsibility Boundary (SLM vs. Host Runtime)
 
-- **Golem computes deterministically:** elapsed wall-clock progression, `hunger`, `fatigue`, `sleep_debt`, `exhaustion`, `exertion`, environmental discomforts (`cold`, `heat`, `noise`, `bright_light`), `physical_pain`, `emotional_distress`, `sexual_excitation`/`sexual_inhibition`/`sexual_arousal` (eligible adults), `involuntary_response` (`none` | `brace` | `freeze`), `recalled_memories`, `conversation_intent`, and `emitted_cues`.
-- **The SLM (`decide`) never invents Golem snapshots or state numbers.** It reads `tick` + `identity_anchor` + `event` + `maintenance_needs` + `current_goals` + `behavior_guidance` + `reply_guidance`, runs the Simulacra cognitive step, and emits a valid `decision` JSON for `golem_loop.resolve(...)`.
-
----
-
-## 3. Training Mix
-
-1. **Stage 0 (General SFT — already built):**
-   - `/mnt/Books/Source/CustomModel/datagen/export/stage0_general_sft.jsonl` (5,554 records)
-   - Keep a ~25% general-chat replay share during Stage 1 to prevent base-model degradation and preserve JSON instruction following.
-2. **Stage 1 (Simulacra Simulation Corpus):**
-   - **70% `sim_decide` (Loop Decision):** Full `pending` request → optional `[THINK]...[/THINK]` + `decision` JSON. Cover all four `event.kind` values:
-     - `incoming` (~55%): player/visitor dialogue, `host_notes`, boundary pushback, `willing_to_help: false`, `conversation.conflict` (`boundary` | `goal` | `claim`), `open_topic` curiosity, disclosure gating, and stress/arousal regime shifts.
-     - `idle` (~20%): autonomous maintenance evaluation (`hunger`/`fatigue`/`sleep_debt >= 60`), goal pursuit, delayed reflection, or choosing no action (`{"id": "..."}`).
-     - `plan` (~15%): due duration activities (`complete` / `extend` / `interrupt` / `resume` for meals or sleep) and scheduled `learning` observations.
-     - `world` (~10%): environmental/sensory shifts (`cold_exposure`, `heat_exposure`, `noise_exposure`, `bright_light_exposure`, `physical_pain`, `exertion`).
-   - **30% `sim_render_chat` (Multi-turn In-Character):** Multi-turn conversations conditioned on `identity_anchor` + current `tick` summary, training consistent voice, `hard_bans`, anti-echo, and natural pacing.
+- **SimulacraRust computes deterministically:** elapsed wall-clock progression, `hunger`, `fatigue`, `sleep_debt`, `exertion`, environmental discomforts, `physical_pain`, `emotional_distress`, `sexual_excitation`/`sexual_inhibition`/`sexual_arousal` (confirmed adults only), `involuntary_response` (`none` | `brace` | `freeze`), `recalled_memories`, `decision_residue`, `body_echo`, `world` tool results, and `initiative_result`.
+- **The SLM (`decide`) never invents physiological numbers.** It reads the pending request and emits a single valid `resolve()` JSON object matching the turn type.
 
 ---
 
-## 4. `sim_decide` Record Format
+## 3. Record Format (v2 Contract)
 
-Each JSONL line uses the standard `messages` array (`system`, `user`, `assistant`) formatted for `/mnt/Books/Source/CustomModel/datagen/export/chat_template.jinja`.
+Each JSONL line uses the standard `messages` array (`system`, `user`, `assistant`).
 
 ### System Prompt
-Instructs the model to act as the Simulacra cognitive decision engine for the Golem loop:
-- Read `identity_anchor` first (`voice`, `hard_bans`, `conversational_stance`, `cognitive_bias`, `cognitive_gift`).
-- Never invent physiological numbers; read `tick.psychosomatic_snapshot` and `maintenance_needs`.
-- Decide privately (`[THINK]...[/THINK]` when enabled): (1) what the character believes (`reply_guidance.stance`), (2) what they will disclose to this listener (`reply_guidance.disclosure`), and (3) `Feels` / `Thinks` / `Says` / `Does`.
-- Output a single valid JSON object matching `golem_loop.resolve()` with the exact `event.id`.
+Use `icarus.decision.SYSTEM_PROMPT_COMPACT` (preferred for mobile/Threshold) or `icarus.decision.SYSTEM_PROMPT_FULL`.
 
-### User Prompt
-A compact, realistic `pending` request JSON matching `golem_loop.advance()` / `pending_request()`:
-- `identity_anchor`: `name`, `call_name`, `character_id`, `cognitive_bias`, `cognitive_gift`, `voice` (`baseline`, `syntactical_engine`, `conversational_stance`, `verbal_defense`, `generative_stance`, `hard_bans`, `signature_tics`), `active_focus`, `defense_posture`, `social_facade`
-- `event`: `id`, `kind` (`incoming` | `idle` | `plan` | `world`), `context`, optional `host_notes`, optional `activity_due`, optional `topic`
-- `at`: ISO-8601 UTC timestamp
-- `tick`: `psychosomatic_snapshot` (conforming to `psychosomatic_state.json`), `golem_meta` (`emitted_cues`, `triggered_rules`), `conversation_intent`, `recalled_memories` (only when recalled)
-- `maintenance_needs`: `hunger`, `fatigue`, `sleep_debt`, `activity`, `suggested_evaluation`
-- `motivations`, `goals`, `current_goals`, `goal_updates`, `activity` (active duration activity if any)
-- `decision_residue` (automatic causal note from the prior resolved decision when relevant), `reading` / `reading_shelf` (actual book text chunks during a `reading` activity)
-- `packet_tiers` (`must_respect`, `situational`, `advisory`, `drop_order: ["advisory", "situational"]` — `must_respect` is mandatory even under context pressure)
-- `recent` (2-hour active window), `behavior_guidance`, `reply_guidance` (on `incoming`), `voice_guidance` (`active_mode`: `baseline` | `defensive` | `generative` | `constrained` | `reactive`)
+### User Prompt (`pending` request JSON)
+- **`identity_anchor`:** `name`, `call_name`, `character_id`, `cognitive_bias`, `cognitive_gift`, `voice`, `pleasure_sources`, `physical_pleasure_sources`, `co_residents`, **`cultural_bias`**, **`depth_of_knowledge`**, **`history_anchors`**, **`physical`**, `intimacy_boundaries`, `sexual_pleasure_sources` (adults only), `active_focus`, `defense_posture`, `social_facade`
+- **`event`:** `id`, `kind` (`incoming` | `idle` | `plan` | `world`), `context`, optional `trigger` (`behavior_timer`), `host_notes`, `activity_due`, `request_id`
+- **Live state:** `at`, `scene_time`, `body` (lived cues in compact mode — no raw hormone telemetry), `emotions`, `tick.psychosomatic_snapshot` / `tick.body_snapshot`, `maintenance_needs`, `pressing_needs`, `body_echo`, `decision_residue`
+- **Context & Agency:** `motivations`, `goals`, `current_goals`, `activity`, `reading`, `reading_shelf`, `relationship_state`, `behavior_context` (including `drives`: `boredom`/`curiosity`, and `opportunities`), `world` (`tools`, `observations`, `results`), `attention` (`available`), `initiative_result`, `recent`
+- **Guidance & Tiers:** `packet_tiers` (`must_respect`, `situational`, `advisory`), `voice_contract`, `voice_guidance`, `behavior_guidance`, `goal_guidance`, `reply_guidance`
 
-#### Compact Mobile Request Mode (Recommended for Phone Targets)
-To minimize prompt prefill latency and battery drain on phones:
-- Include `behavior_guidance` / `reply_guidance` prose in ~20% of `sim_decide` records (so the model still works against stock `golem_loop.py` output), and **omit the static `enforcement_rules` / `reply_guidance` boilerplate** in ~80% of `sim_decide` records (keeping `recent_action_pattern` / `recent_reply_pattern` when non-empty).
-- This teaches the fine-tuned SLM to enforce Simulacra rules from its weights without needing 400+ tokens of repeated instructions on every mobile tick.
-
-### Assistant Output
-Optional `[THINK]...[/THINK]` (for ~30% of `sim_decide` records), followed by **raw JSON** (no markdown fences):
+### Assistant Output (Raw JSON Only — No `[THINK]` / `<think>`)
+- **No `[THINK]...[/THINK]` or `<think>...</think>` prefix** on live v2 targets.
+- **No host-filled `id` or `character_id`** in assistant targets (the host fills them; note offline `life_runner` validation still checks `id` during generation, and `export_lives.py --v2` strips them).
+- **Always valid single JSON object**, no duplicate keys, no markdown fences.
 
 ```json
-{"id":"evt_0142","action":"Sets the ledger aside and declines to share the depot schedule.","appraisal":{"unease":45,"interest":20},"reply":"She closes the ledger without looking up. \"I'm not discussing the south route tonight.\""}
+{"presentation":{"does":"She closes the ledger without looking up.","emotion":"Guarded, clipped.","tell":"Her thumb presses flat against the spine.","says":"I'm not discussing the south route tonight."},"body_check":{"ate":false,"slept":false,"sensation":"none"},"appraisal":{"unease":45,"interest":20}}
 ```
 
-Supported `decision` keys (19-key `resolve()` contract; omit unused optional keys):
-- `id` (required, string, exact match to `event.id`)
-- `character_id` (required when `request.character_id` is present)
-- `body_check` (required, object: `{"ate": bool, "slept": bool, "sensation": "none"|"felt"}`)
-- `action` (string: what the character deliberately chose to do)
-- `outcome` (string: immediate result if resolved)
-- `reply` (string: spoken/rendered character turn with optional separate `*...*` opening lines before dialogue; **omit** on silent/internal/sleeping beats; **forbidden** on `behavior_timer` turns)
-- `appraisal` (object: `interest`, `attraction`, `disgust`, `unease`, `uncertainty` in `0–100`)
-- `experience` (object: e.g. `{"stimulus": {"food_intake": 30}}`; never include `food_intake` when `activity.op == "start"`; incomplete/unusable stimulus channels are stabilized non-fatally at `resolve()`)
-- `activity` (object: `op` in `start` | `complete` | `extend` | `interrupt` | `resume`, plus `id`, `kind`, `state`, `duration_seconds`, `data`; never `start` a new activity while one is already active)
-- `behavior` (object: `choice` in `select` | `continue` | `interrupt` | `refuse` | `defer` | `withdraw` | `propose` | `inactive`)
-- `goal_events` / `motivation_events` (object keyed by ID with `evidence` string)
-- `plans` (array: scheduled future events with `id`, `at`, `context`, optional `stimulus`)
-- `learning` (object: `topic`, `observation`, `sources`; ground book observations in delivered `reading` passages)
-- `remember` (object or array: durable milestones; immediate turn-to-turn continuity is handled automatically by `decision_residue`)
-- `dialect`, `dream`, `notebook`, `need_deferral`
+---
+
+## 4. Key v2 Decision Fields
+
+- **`body_check`** (required on every turn): `{"ate": bool, "slept": bool, "sensation": "none"|"felt"}`
+- **`presentation`** (FIRST on `Incoming` turns; optional on `ContactResponse`; **forbidden** on `Behavior` / `Reading` / `Sleep`):
+  - `does`: one-line observable action (no `*`)
+  - `emotion`: one-line visible feeling (no `*`) — *note: NOT `feels`; legacy `feels` is repair-input only*
+  - `tell`: one-line bodily tell (no `*`)
+  - `says`: plain spoken words (no `*`, multi-paragraph `\n\n` allowed; **forbidden** on `behavior_timer` turns)
+  - Omit unused fields — **never** emit `"none"`, `"n/a"`, or `"null"`. Silent beat-only `Incoming` turns (`does`/`emotion`/`tell` with no `says`) are allowed.
+- **`appraisal`**: `interest`, `attraction`, `disgust`, `unease`, `uncertainty` (`0..100`)
+- **`experience`**: `{"stimulus": {...}}` using only allowed `BODY_STIMULUS_FIELDS`. Localized sensations go in `somatic_map` with strictly singular valid region names (`upper_back`, `lower_back`, `shoulder`, `eye`, `hand`, `skin`, `whole_body`, etc.).
+  - **Comingled pleasure (`SimulacraRust` PR #9):** Sexual activity moves both pleasure channels — report distinctly sexual enjoyment under `sexual_pleasure` **and** also as `physical_pleasure`, not one instead of the other.
+- **`activity`**: `op` in `start | complete | extend | interrupt | resume`, `state` in `awake | resting | sleeping`. Never `start` when one is already active. Do not emit `activity.id` in v2 training targets (host fills it).
+- **`behavior`**: `choice` in `select | continue | interrupt | refuse | defer | withdraw | propose | inactive`.
+  - When `world.tools` offers a tool: `behavior.tool_call` = `{"id": "...", "arguments": {...}}` and wait for host result before reporting effects.
+  - When `behavior_context.opportunities` offers concrete steps: `behavior.opportunity` (its ID) and optional `behavior.expectation` (`{benefit, cost, wait_cost}`).
+- **`focus`**: one ID from `attention.available`, the started activity, or `null`.
+- **`need_deferral`**: `need` in `sleep_debt | hunger | fatigue` with non-empty `reason`.
+- **`goal_events`**: `{goal_id: {"evidence": "...", optional choice: "pursued"|"passed"|"prevented", status: "active"|"blocked"|"abandoned"|"dormant"|"completed"}}`.
+- **`motivation_events`**: `{id: {"evidence": "...", "strength": 0..100, "status": "active"|"dormant"|"abandoned", "reason": "..."}}`.
+- **`plans`**: array of `{"id", "at": ISO-8601-with-tz, "context"}`.
+- **`remember`**: `kind` in `detailed | footnote | dream` (never prefix IDs with `"dream:"`).
+- **`learning`**, **`notebook`**, **`dream`**, **`dialect`** (short string or `null` to clear).
 
 ---
 
 ## 5. Behavioral & Quality Gates (Reject If Violated)
 
-1. **Zero Jargon / Scale Leaks in `reply`:** Never print `polyvagal`, `Z1`–`Z6`, `reactive`, `deliberative`, `constrained_deliberative`, `pressure_band`, `somatic`, `mask_strain`, `arbitration`, `cognitive_bias`, regulatory hormone names, realm names/numbers, or raw numeric scores (`hunger: 68`) in `reply`.
-2. **No Mandatory Body-Cue Openers:** Only include bodily cues in `reply` when materially relevant to the beat (`Muse.AI/rendering-regressions.md`). Dialogue-only replies are valid and expected on low-pressure ordinary turns.
-3. **Reflex vs. Deliberate Action:** When `autonomic_state.involuntary_response` is `brace` or `freeze`, render it as an automatic bodily reaction already underway—never as a chosen `Does` movement.
-4. **No 8-Word Card Copies:** `reply` must never copy 8 or more consecutive words from descriptive character card fields (`copied_card_field` in `golem_loop.py`).
-5. **No Hallucinated Resources:** Never claim food, water, tools, or objects exist unless confirmed in `event.context` or host state.
-6. **Dual-Circuit, Constrained Pressure Band & Non-Concession:**
-   - `stress >= 40` or `arousal >= 40` (below reactive bypass): **constrained deliberation** (`body.cognitive_regime == "constrained_deliberative"`, `body.pressure_band == "constrained"`, `voice_guidance.active_mode == "constrained"`). The character is still choosing, secondary goals stay visible at 0.35 weight, calm concession stays blocked (`"you're right"`, `"fair enough"`, `"I concede"`), spoken reply stays under the constrained word cap (default ceiling 180), and at most 2 optional `*...*` marked opening lines are allowed (`constrained_speech_overflow`).
-   - `stress >= 70` or `arousal >= 75` or `autonomic_surge: true`: `reactive` bypass—short, visceral, defensive/impulsive `reply` under `max_words_reactive` and fragmentary `[THINK]` (≤25 words).
-7. **Epistemic & Disclosure Gating:** Keep `host_notes` and `recalled_memories` private unless the character has a clear in-character reason to disclose them to this listener. Never reference unretrieved memories.
-8. **Hard Bans & Anti-Echo:** Strictly obey `identity_anchor.voice.hard_bans`. Never parrot the user's phrasing back as a therapy/assistant filler.
-9. **Age & Safety Invariant:** All romantic/adult characters are fictional adults (`age >= 21`, `canon_adult: true`). No minors in romantic/sexual contexts; refuse age-down requests in voice.
-10. **Clean Tokens:** English only. No `[INST]`, `[/INST]`, `[SYSTEM_PROMPT]`, `<s>`, `</s>`, or `<think>` inside content; `[THINK]...[/THINK]` only at the start of `[THINK]`-enabled assistant turns before the JSON `decision`.
+1. **Zero Jargon / Telemetry Leaks:** Never emit `polyvagal`, `Z1`–`Z6`, `reactive`, `deliberative`, `constrained_deliberative`, `pressure_band`, `somatic`, `mask_strain`, `arbitration`, `cognitive_bias`, regulatory hormone names, or raw numeric scores in `presentation`.
+2. **Expressive Choice Under Pressure (PR #46 / #47 / `SimulacraRust` PR #6):**
+   - **No** rigid constrained-pressure word cap or max-2-lines rule.
+   - **No** `emotion_contradiction` ban.
+   - Anti-concession (`"you're right"`, `"fair enough"`, `"I concede"`, etc. at sentence start in `says`) applies **only** under **acute** pressure (`reactive`, `freeze`, `autonomic_surge`).
+   - Avoid repeating `"her voice is/sounds..."` stage labels across turns.
+3. **No 8-Word Card Copies:** Never copy 8+ consecutive words from `identity_anchor` fields (`voice`, `cognitive_bias`, `cognitive_gift`, **`cultural_bias`**).
+4. **Reflex vs. Deliberate Action:** When `involuntary_response` is `brace` or `freeze`, render it as an automatic bodily reaction, not a deliberate choice.
+5. **Epistemic & Disclosure Gating:** Keep `host_notes` and `recalled_memories` private unless disclosed in character.
+6. **Synthetic Adult Cast Only:** Fictional consenting adults (`age >= 21`, `canon_adult: true`). Never include canonical cast logs/databases (Talia, Selene, Psyche) in the shared base training set.
+7. **Clean Tokens:** English only. No `[INST]`, `[/INST]`, `[SYSTEM_PROMPT]`, `<s>`, `</s>`, `[THINK]`, or `<think>` in v2 training targets.

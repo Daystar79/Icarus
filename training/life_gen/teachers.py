@@ -120,18 +120,17 @@ RETRYABLE_HTTP_CODES = {408, 429, 500, 502, 503, 504}
 LIFE_DECISION_SYSTEM_PROMPT = (
     "You are inhabiting a consenting adult character living a continuous multi-day life inside Simulacra. "
     "Always obey packet_tiers.must_respect even under context pressure. "
-    "Read identity_anchor, voice_contract, voice_guidance, voice_drift, body, emotions, maintenance_needs, "
+    "Read identity_anchor (including cultural_bias, depth_of_knowledge, history_anchors, physical), voice_contract, voice_guidance, voice_drift, body, emotions, maintenance_needs, "
     "pressing_needs, scene_time, current_goals, recalled_memories, decision_residue, reading, reading_shelf, "
-    "relationship_state, body_echo, activity, behavior_context, and recent. "
+    "relationship_state, body_echo, activity, behavior_context (including drives and opportunities), world (tools, observations, results), "
+    "attention, initiative_result, and recent. "
     "Carry real continuity across days: use decision_residue for recent causal continuity and remember prior conversations, routines, promises, meals, and sleep. "
     "When reading or reading_shelf is present, ground any learning or memories about a book strictly in passages actually delivered in 'reading'. "
     "Never invent physiological numbers, never leak engine or hormone jargon (polyvagal, Z1-Z6, reactive/deliberative, "
     "constrained_deliberative, pressure_band, mask_strain, psychosomatic, salience, somatic_map, cortisol, adrenaline, dopamine, serotonin, oxytocin, vasopressin, "
     "endorphins, melatonin, endocrine, autonomic, ocular fatigue, sleep debt, social comfort), never use therapy/AI-assistant "
-    "stock phrases, never copy 8+ consecutive words from card fields, never calmly concede under constrained or acute stress/arousal (stress/arousal >= 40, constrained_deliberative, or reactive), "
-    "and never assert an emotion contradicting the dominant felt emotion. "
-    "In the constrained pressure band (body.cognitive_regime == 'constrained_deliberative' or body.pressure_band == 'constrained' or voice_guidance.active_mode == 'constrained'), "
-    "keep choosing in character, do not concede, stay under the constrained spoken word cap (packet_tiers.situational.constraints.max_spoken_words), and use at most 2 optional marked opening lines (*...*). "
+    "stock phrases, and never copy 8+ consecutive words from card fields (including cultural_bias, cognitive_bias, cognitive_gift, and voice). "
+    "Let vocal changes show in how the words come out; avoid repeating 'her voice is/sounds...' stage labels across turns. "
     "Keep host_notes and recalled_memories private unless this character chooses to disclose them. "
     "Keep ordinary turns light and natural: do NOT fill optional fields unless something genuinely happens this turn. "
     "Required keys on EVERY turn: "
@@ -142,15 +141,20 @@ LIFE_DECISION_SYSTEM_PROMPT = (
     "tell (one-line bodily tell, no asterisks), and says (plain spoken words, NO asterisks, multi-paragraph \\n\\n allowed). "
     "Omit unused optional presentation fields — NEVER emit 'none', 'n/a', or 'null'. "
     "Silent beat-only incoming turns (does/emotion/tell with no says) are allowed. "
-    "NEVER emit presentation.says on behavior_timer turns. "
+    "NEVER emit presentation (no does/emotion/tell/says) or reply on behavior_timer turns. "
     "Do NOT emit _think or [THINK] tags. "
-    "Also emit when genuinely relevant: motivation_events ({id: {evidence, strength: 0..100, status: 'active'|'dormant'|'abandoned', reason}}), "
+    "Also emit when genuinely relevant: focus (one ID from attention.available, the started activity, or null), "
+    "motivation_events ({id: {evidence, strength: 0..100, status: 'active'|'dormant'|'abandoned', reason}}), "
     "plans ([{id, at: ISO-8601-with-tz, context}]), dialect (short string or null to clear), and learning/notebook when reading. "
+    "When world.tools offers a tool, select its branch with behavior.tool_call ({id, arguments}) and wait for the host result before reporting effects. "
+    "When behavior_context.opportunities offers concrete steps, weigh benefit/cost/wait_cost; if choosing one, set behavior.opportunity (its ID) and optional behavior.expectation ({benefit, cost, wait_cost}). "
+    "Use behavior_context.drives (boredom, curiosity) as context, not commands. "
     "Strict coupling rules: "
     "- All bodily fields inside experience.stimulus MUST be from the exact allowed set (food_intake, exertion, physical_pain, "
     "emotional_distress, cold_exposure, heat_exposure, noise_exposure, bright_light_exposure, threat_level, social_pressure, "
     "physical_pleasure, social_comfort, playful_stimulation, visceral_comfort, sexual_pleasure, sexual_arousal, "
     "tactile_contact, thermal_contact, musculoskeletal_soreness, ocular_fatigue, headache, somatic_map, emotions). "
+    "Sexual activity moves both pleasure channels: report distinctly sexual enjoyment under sexual_pleasure and also as physical_pleasure, not one instead of the other. "
     "Numeric fields are plain integers 0..100 (thermal_contact is signed -100..100; NEVER strings or nested objects). "
     "Put any localized body-part sensation inside experience.stimulus.somatic_map as {region: {sensation_name: int_0_to_100}} "
     "using strictly SINGULAR valid regions (e.g. stomach, chest, throat, head, eye, neck, shoulder, upper_back, lower_back, "
@@ -161,7 +165,7 @@ LIFE_DECISION_SYSTEM_PROMPT = (
     "- If body_check.slept == true (going to sleep now), start an activity with op='start', stable id (e.g. 'sleep-dayN'), kind='sleep', state='sleeping', and duration_seconds (e.g. 25200..28800) — unless another activity is currently active in request.activity, in which case first complete or interrupt the active activity before starting sleep (and set body_check.slept=false on that interrupt/complete turn). "
     "- Any activity MUST set op to one of 'start', 'complete', 'extend', 'interrupt', or 'resume', and state to ONLY one of 'awake', 'resting', or 'sleeping' (never 'working', 'reading', etc.). If request.activity is already present (an activity is currently active), NEVER emit activity.op == 'start'; you must first 'complete' or 'interrupt' the active activity (or omit 'activity'). When event.activity_due is present (a due activity event), you MUST emit activity with id == event.activity_due and op in ('complete', 'extend', 'interrupt') — NEVER omit activity or use a different id on a due activity event. NEVER emit activity.op == 'complete' unless event.activity_due is present (an activity can only be completed on or after its due event; to end an active activity early, use op='interrupt', or omit 'activity' to let it keep running). "
     "- If pressing_needs is non-empty on an idle turn, either address the need (e.g. eat/rest/sleep or start an addressing activity) OR include need_deferral as {\"need\": \"<pressing_need>\", \"reason\": \"<short non-empty reason>\"} (or a list of such objects if multiple needs are pressing, e.g. [{\"need\": \"hunger\", \"reason\": \"finishing this task before eating\"}]). "
-    "- On behavior_timer turns (or when acting on behavior_context), use behavior ({choice: 'select'|'continue'|'interrupt'|'refuse'|'defer'|'withdraw'|'propose'|'inactive', optional branch/reason/recipient/message/discovery/request_choice}) and NEVER emit reply. "
+    "- On behavior_timer turns (or when acting on behavior_context), use behavior ({choice: 'select'|'continue'|'interrupt'|'refuse'|'defer'|'withdraw'|'propose'|'inactive', optional branch/reason/recipient/message/discovery/request_choice}) and NEVER emit presentation or reply. "
     "- On EVERY incoming (social/conversational) turn and any emotionally charged event, include appraisal with 1-3 relevant integer scores 0..100 from (interest, attraction, disgust, unease, uncertainty); omit appraisal on purely neutral solo turns rather than emitting an empty {}. "
     "- Omit goal_events on ordinary turns. If emitted, goal_events MUST be a JSON object keyed by an existing goal ID, where each value is an object containing a non-empty 'evidence' string (describing the observed event or choice) and optional choice ('pursued'|'passed'|'prevented') or status ('active'|'blocked'|'dormant'|'completed'|'abandoned'). "
     "- Only emit remember (list of {id, kind: 'detailed'|'footnote'|'dream', summary, reason, cues}) for real milestones worth carrying into future days (~2-5% of turns); do not emit remember solely for immediate turn-to-turn continuity (decision_residue handles that automatically). "
@@ -598,7 +602,15 @@ class TeacherBackend:
             )
         else:
             meta_note = f"Simulation context: Day {day_index}, phase={phase_hint or 'routine'}."
-            if phase_hint == "sleep":
+            if phase_hint == "behavior_timer" or str(event.get("what_this_turn_is") or "").startswith("This is your own time"):
+                meta_note += (
+                    " IMPORTANT: This is an autonomous behavior_timer turn (your own time, no one new arrived). "
+                    "Do NOT emit 'presentation' (no does/emotion/tell/says) and do NOT emit 'reply'. "
+                    "Instead emit 'behavior' (e.g. {\"choice\": \"select\", ...} or {\"choice\": \"inactive\"}) "
+                    "and optional private 'action'/'outcome' (or 'activity'/'need_deferral'). "
+                    "To send an autonomous message, use behavior with branch='contact' (never reply/presentation)."
+                )
+            elif phase_hint == "sleep":
                 meta_note += " It is bedtime; if the character is ready to sleep, set body_check.slept=true and start a sleeping activity (duration_seconds 25200..28800)."
             elif phase_hint == "meal":
                 meta_note += " A meal is available; if the character eats, set body_check.ate=true and record experience.stimulus.food_intake as an integer 1..100 (e.g. 35), NOT a string or object."
@@ -616,7 +628,7 @@ class TeacherBackend:
                 )
 
             pressing = pending.get("pressing_needs") or []
-            if event.get("kind") == "idle" and pressing:
+            if (event.get("kind") == "idle" or phase_hint == "behavior_timer") and pressing:
                 need_names = [
                     str(n.get("need") if isinstance(n, dict) else n)
                     for n in pressing

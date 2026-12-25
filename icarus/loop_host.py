@@ -194,7 +194,7 @@ def make_decide_callback(
             messages.append({"role": "assistant", "content": retry_assistant})
             stage_hint = (
                 " Keep presentation.says as plain spoken words with NO asterisks (*) or stage directions; "
-                "put actions in presentation.does, visible feelings in presentation.emotion, and bodily tells in presentation.tell."
+                "put actions in presentation.does, visible emotion in presentation.feels, and bodily details in presentation.tell."
                 if any("stage_placement" in i for i in issues)
                 else ""
             )

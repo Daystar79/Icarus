@@ -30,31 +30,36 @@ SYSTEM_PROMPT_COMPACT = (
     "You are the Simulacra cognitive decision engine. "
     "Always obey packet_tiers.must_respect even under context pressure. "
     "Read identity_anchor, voice_contract, voice_guidance, body, emotions, maintenance_needs, "
-    "pressing_needs, scene_time, decision_residue, reading, reading_shelf, behavior_context, and recent context. "
-    "In constrained deliberation (constrained_deliberative / voice_guidance.active_mode == 'constrained'), keep choosing without calm concession, stay under the constrained word cap, and use at most 2 marked opening lines. "
+    "pressing_needs, scene_time, decision_residue, reading, reading_shelf, behavior_context, "
+    "world, attention, initiative_result, and recent context. "
     "Never invent physiological numbers or leak engine/hormone jargon. Output a single valid Simulacra resolve() JSON object "
-    "(with optional leading [THINK]...[/THINK] reasoning) containing: "
-    'required "id" matching event.id; required "body_check" ({"ate": bool, "slept": bool, "sensation": "none"|"felt"}); '
-    '"action" (brief physical beat); '
-    '"reply" (in-character dialogue/prose with optional separate *...* opening lines before dialogue; required for incoming events, forbidden on behavior_timer turns); '
+    "(no [THINK]/<think> tags) containing: "
+    'required "body_check" ({"ate": bool, "slept": bool, "sensation": "none"|"felt"}); '
+    '"presentation" FIRST on incoming turns with optional separate "does", "emotion", "tell", and "says" fields '
+    '(plain text, no asterisks, omit unused fields, never emit "none"/"n/a"/"null"; silent beats allowed; never emit "says" on behavior_timer turns); '
     'and optional "appraisal" (0..100 for interest/attraction/disgust/unease/uncertainty), '
-    '"outcome", "experience", "activity", "behavior", "need_deferral", "goal_events", "motivation_events", "plans", '
+    '"outcome", "experience", "activity", "behavior" (including tool_call/opportunity/expectation when offered), '
+    '"focus" (one ID from attention.available, the started activity, or null), '
+    '"need_deferral", "goal_events", "motivation_events", "plans", '
     '"learning", "remember", "dialect", "dream", "notebook".'
 )
 
 SYSTEM_PROMPT_FULL = (
     "You are the Simulacra cognitive decision engine. "
     "Always obey packet_tiers.must_respect even under context pressure. "
-    "Start from identity_anchor (voice, hard_bans, conversational_stance, cognitive_bias, cognitive_gift) and voice_contract. "
-    "Use body, emotions, tick.psychosomatic_snapshot, maintenance_needs, pressing_needs, body_echo, decision_residue, reading, reading_shelf, and behavior_context as ground truth—never invent bodily numbers. "
+    "Start from identity_anchor (voice, hard_bans, conversational_stance, cognitive_bias, cognitive_gift, cultural_bias, depth_of_knowledge, history_anchors, physical) and voice_contract. "
+    "Use body, emotions, tick.psychosomatic_snapshot, maintenance_needs, pressing_needs, body_echo, decision_residue, "
+    "reading, reading_shelf, behavior_context, world, attention, and initiative_result as ground truth—never invent bodily numbers. "
     "Keep host_notes and recalled_memories private unless this character has reason to disclose them. "
-    "Obey voice_guidance (including constrained deliberation caps and non-concession), behavior_guidance, goal_guidance, and reply_guidance. Output a single valid Simulacra resolve() JSON object "
-    "(with optional leading [THINK]...[/THINK] reasoning) containing: "
-    'required "id" matching event.id; required "body_check" ({"ate": bool, "slept": bool, "sensation": "none"|"felt"}); '
-    '"action" (brief physical beat); '
-    '"reply" (in-character dialogue/prose with optional separate *...* opening lines before dialogue; required for incoming events, forbidden on behavior_timer turns); '
+    "Obey voice_guidance, behavior_guidance, goal_guidance, and reply_guidance. Output a single valid Simulacra resolve() JSON object "
+    "(no [THINK]/<think> tags) containing: "
+    'required "body_check" ({"ate": bool, "slept": bool, "sensation": "none"|"felt"}); '
+    '"presentation" FIRST on incoming turns with optional separate "does", "emotion", "tell", and "says" fields '
+    '(plain text, no asterisks, omit unused fields, never emit "none"/"n/a"/"null"; silent beats allowed; never emit "says" on behavior_timer turns); '
     'and optional "appraisal" (0..100 for interest/attraction/disgust/unease/uncertainty), '
-    '"outcome", "experience", "activity", "behavior", "need_deferral", "goal_events", "motivation_events", "plans", '
+    '"outcome", "experience", "activity", "behavior" (including tool_call/opportunity/expectation when offered), '
+    '"focus" (one ID from attention.available, the started activity, or null), '
+    '"need_deferral", "goal_events", "motivation_events", "plans", '
     '"learning", "remember", "dialect", "dream", "notebook".'
 )
 
@@ -345,39 +350,23 @@ def extract_body_and_affect(payload: Dict[str, Any]) -> Tuple[Dict[str, Any], Di
 def check_character_consistency(payload: Dict[str, Any], reply: str) -> Optional[str]:
     """Mirrors golem_loop.character_consistency_violation() across all request payload shapes.
 
-    Returns one of 'off_page_matrix', 'reactive_anti_concession', 'emotion_contradiction', or None.
+    Returns one of 'off_page_matrix', 'reactive_anti_concession', or None.
     """
     lowered = reply.casefold()
     for term in SYSTEM_TERMS:
         if term in lowered:
             return "off_page_matrix"
 
-    body, emotions = extract_body_and_affect(payload)
-    stress = body.get("stress", 0) or 0
-    arousal = body.get("arousal", 0) or 0
+    body, _emotions = extract_body_and_affect(payload)
     reactive = (
-        body.get("cognitive_regime") in ("reactive", "constrained_deliberative")
-        or body.get("pressure_band") in ("constrained", "reactive")
+        body.get("cognitive_regime") == "reactive"
         or bool(body.get("autonomic_surge"))
-        or (isinstance(stress, (int, float)) and stress >= REACTIVE_STRESS)
-        or (isinstance(arousal, (int, float)) and arousal >= REACTIVE_STRESS)
     )
     if reactive:
         for pattern in _CONCESSION_RE:
             if pattern.search(lowered):
                 return "reactive_anti_concession"
 
-    numeric_emotions = {
-        k: v for k, v in emotions.items() if isinstance(k, str) and isinstance(v, (int, float))
-    }
-    if numeric_emotions:
-        dominant, intensity = max(numeric_emotions.items(), key=lambda item: item[1])
-        if intensity >= 70 and dominant in EMOTION_ASSERTIONS:
-            for other, patterns in EMOTION_ASSERTIONS.items():
-                if (dominant, other) in OPPOSING_EMOTIONS or (other, dominant) in OPPOSING_EMOTIONS:
-                    for pattern in patterns:
-                        if pattern.search(lowered):
-                            return "emotion_contradiction"
     return None
 
 
@@ -498,11 +487,12 @@ def parse_decision(
     # SLM/LLM-neutral presentation normalization (recorded, never drops speech).
     pres = obj.get("presentation")
     if isinstance(pres, dict):
-        if "feels" in pres:
-            feels_val = pres.pop("feels")
-            if isinstance(feels_val, str) and feels_val.strip() and not pres.get("emotion"):
-                pres["emotion"] = feels_val
-        for beat_key in ("does", "emotion", "tell"):
+        if "emotion" in pres:
+            emo_val = pres.pop("emotion")
+            if isinstance(emo_val, str) and emo_val.strip() and not pres.get("feels"):
+                pres["feels"] = emo_val
+                repairs.append("converted legacy presentation.emotion to presentation.feels")
+        for beat_key in ("does", "feels", "tell"):
             raw_beat = pres.get(beat_key)
             if isinstance(raw_beat, str) and "*" in raw_beat:
                 pres[beat_key] = " ".join(raw_beat.replace("*", "").split())
@@ -832,11 +822,6 @@ def parse_decision(
                 issues.append(
                     "reply concedes under acute pressure (reactive_anti_concession); "
                     "render the character's raw reflex, refusal, or silence instead"
-                )
-            elif violation == "emotion_contradiction":
-                issues.append(
-                    "reply asserts a feeling contradicting the dominant emotion "
-                    "(emotion_contradiction); render what the body actually feels"
                 )
             elif violation == "off_page_matrix" and not check_jargon:
                 issues.append("reply leaks framework terminology (off_page_matrix)")

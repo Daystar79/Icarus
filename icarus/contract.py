@@ -26,6 +26,7 @@ ALLOWED_DECISION_KEYS: FrozenSet[str] = frozenset(
         "notebook",
         "need_deferral",
         "presentation",
+        "focus",
     }
 )
 
