@@ -143,7 +143,7 @@ LIFE_DECISION_SYSTEM_PROMPT = (
     "Silent beat-only incoming turns (does/emotion/tell with no says) are allowed. "
     "NEVER emit presentation (no does/emotion/tell/says) or reply on behavior_timer turns. "
     "Do NOT emit _think or [THINK] tags. "
-    "Also emit when genuinely relevant: focus (one ID from attention.available, the started activity, or null), "
+    "Also emit when genuinely relevant: focus (exact ID from attention.available, 'activity:<id>' for a started activity, or null; omit to keep current), "
     "motivation_events ({id: {evidence, strength: 0..100, status: 'active'|'dormant'|'abandoned', reason}}), "
     "plans ([{id, at: ISO-8601-with-tz, context}]), dialect (short string or null to clear), and learning/notebook when reading. "
     "When world.tools offers a tool, select its branch with behavior.tool_call ({id, arguments}) and wait for the host result before reporting effects. "
@@ -651,6 +651,14 @@ class TeacherBackend:
                     f"\"activity\": {{\"op\": \"complete\", \"id\": \"{activity_due}\"}} "
                     "(or op=\"extend\" with duration_seconds, or op=\"interrupt\") with exact "
                     f"activity.id=\"{activity_due}\" (NOT event.id)."
+                )
+            elif "focus id" in rf_low:
+                avail = (pending.get("attention") or {}).get("available") or []
+                avail_ids = [str(item.get("id")) for item in avail if isinstance(item, dict) and item.get("id")]
+                extra = (
+                    " Remember: omit 'focus' to keep your current focus, or set 'focus' to null, "
+                    "or use 'activity:<started_activity_id>' (with the 'activity:' prefix), "
+                    f"or one of these exact IDs: {avail_ids}."
                 )
             elif "completed only after its due event" in rf_low or "extend requires status due" in rf_low:
                 extra = (

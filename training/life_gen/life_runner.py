@@ -190,6 +190,50 @@ def _drain_pending(
                 if "body_check" not in decision or not isinstance(decision["body_check"], dict):
                     decision["body_check"] = {"ate": False, "slept": False, "sensation": "none"}
 
+                # Avoid UNIQUE constraint stalls when a teacher reuses e.g. 'sleep-day4'
+                # after an earlier interrupted activity on the same day. (Host fills activity.id in v2.)
+                act = decision.get("activity")
+                if isinstance(act, dict) and act.get("op") == "start" and isinstance(act.get("id"), str) and act["id"].strip():
+                    base_act_id = act["id"].strip()
+                    with gl.transaction(db_path) as conn:
+                        existing_ids = {
+                            row[0]
+                            for row in conn.execute("SELECT id FROM activities").fetchall()
+                        }
+                    if base_act_id in existing_ids:
+                        suffix = 2
+                        while f"{base_act_id}-r{suffix}" in existing_ids:
+                            suffix += 1
+                        new_act_id = f"{base_act_id}-r{suffix}"
+                        act["id"] = new_act_id
+                        if decision.get("focus") in (base_act_id, f"activity:{base_act_id}"):
+                            decision["focus"] = f"activity:{new_act_id}"
+
+                # Validate/normalize optional `focus` against Simulacra's exact contract:
+                # exact ID in attention.available, "activity:<active_id>", or null.
+                if "focus" in decision and decision["focus"] is not None:
+                    req_focus = decision["focus"]
+                    avail = (pending.get("attention") or {}).get("available") or []
+                    avail_ids = {
+                        item["id"] for item in avail if isinstance(item, dict) and isinstance(item.get("id"), str)
+                    }
+                    active_id = None
+                    if isinstance(act, dict) and act.get("op") in ("start", "extend", "resume") and isinstance(act.get("id"), str):
+                        active_id = act["id"].strip()
+                    elif isinstance(pending.get("activity"), dict) and isinstance(pending["activity"].get("id"), str):
+                        if not (isinstance(act, dict) and act.get("op") in ("complete", "interrupt")):
+                            active_id = pending["activity"]["id"].strip()
+                    if active_id and req_focus == active_id:
+                        req_focus = f"activity:{active_id}"
+                        decision["focus"] = req_focus
+                    valid_focus = req_focus in avail_ids or (bool(active_id) and req_focus == f"activity:{active_id}")
+                    if not valid_focus:
+                        if attempt < max_retries:
+                            raise ValueError(
+                                "Use one focus ID from attention.available, the activity you started, or null"
+                            )
+                        decision.pop("focus", None)
+
                 with gl.transaction(db_path) as conn:
                     config = gl.runtime_config(conn)
                     res = gl.resolve(conn, decision, config["history"], sim_now)

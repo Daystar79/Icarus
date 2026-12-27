@@ -39,7 +39,7 @@ SYSTEM_PROMPT_COMPACT = (
     '(plain text, no asterisks, omit unused fields, never emit "none"/"n/a"/"null"; silent beats allowed; never emit "says" on behavior_timer turns); '
     'and optional "appraisal" (0..100 for interest/attraction/disgust/unease/uncertainty), '
     '"outcome", "experience", "activity", "behavior" (including tool_call/opportunity/expectation when offered), '
-    '"focus" (one ID from attention.available, the started activity, or null), '
+    '"focus" (exact ID from attention.available, "activity:<id>" for a started activity, or null; omit to keep current), '
     '"need_deferral", "goal_events", "motivation_events", "plans", '
     '"learning", "remember", "dialect", "dream", "notebook".'
 )
@@ -58,7 +58,7 @@ SYSTEM_PROMPT_FULL = (
     '(plain text, no asterisks, omit unused fields, never emit "none"/"n/a"/"null"; silent beats allowed; never emit "says" on behavior_timer turns); '
     'and optional "appraisal" (0..100 for interest/attraction/disgust/unease/uncertainty), '
     '"outcome", "experience", "activity", "behavior" (including tool_call/opportunity/expectation when offered), '
-    '"focus" (one ID from attention.available, the started activity, or null), '
+    '"focus" (exact ID from attention.available, "activity:<id>" for a started activity, or null; omit to keep current), '
     '"need_deferral", "goal_events", "motivation_events", "plans", '
     '"learning", "remember", "dialect", "dream", "notebook".'
 )
