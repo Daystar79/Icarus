@@ -26,7 +26,9 @@ GRAD_ACCUM="${GRAD_ACCUM:-16}"
 LORA_R="${LORA_R:-16}"
 LORA_ALPHA="${LORA_ALPHA:-32}"
 MAX_SEQ_LEN="${MAX_SEQ_LEN:-8192}"
-SAVE_STEPS="${SAVE_STEPS:-50}"
+SAVE_STEPS="${SAVE_STEPS:-25}"
+PRECISION="${PRECISION:-fp16}"
+ATTN_BACKEND="${ATTN_BACKEND:-auto}"
 
 PYTHON="${PYTHON:-.venv/bin/python}"
 if [[ ! -x "${PYTHON}" ]]; then
@@ -47,6 +49,8 @@ echo "    epochs      : ${EPOCHS}"
 echo "    lr          : ${LR}"
 echo "    max_seq_len : ${MAX_SEQ_LEN}"
 echo "    save_steps  : ${SAVE_STEPS}"
+echo "    precision   : ${PRECISION}"
+echo "    attn_backend: ${ATTN_BACKEND}"
 
 exec "${PYTHON}" training/train_lora.py \
     --model-path "${MODEL_PATH}" \
@@ -60,4 +64,6 @@ exec "${PYTHON}" training/train_lora.py \
     --lora-alpha "${LORA_ALPHA}" \
     --max-seq-len "${MAX_SEQ_LEN}" \
     --save-steps "${SAVE_STEPS}" \
+    --precision "${PRECISION}" \
+    --attn-backend "${ATTN_BACKEND}" \
     "$@"

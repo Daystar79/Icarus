@@ -11,7 +11,10 @@ import importlib.util
 import os
 import sys
 from pathlib import Path
+import math
 import torch
+from torch.utils.checkpoint import checkpoint
+from transformers.modeling_utils import ALL_ATTENTION_FUNCTIONS
 from datasets import load_dataset
 from transformers import (
     AutoConfig,
@@ -30,6 +33,10 @@ os.environ.setdefault("HSA_OVERRIDE_GFX_VERSION", "10.3.0")
 os.environ.setdefault("PYTORCH_CUDA_ALLOC_CONF", "expandable_segments:True")
 
 SCRIPT_DIR = Path(__file__).resolve().parent
+if str(SCRIPT_DIR) not in sys.path:
+    sys.path.insert(0, str(SCRIPT_DIR))
+from triton_attn import HAS_TRITON, triton_flash_attn  # noqa: E402
+
 DEFAULT_CHAT_TEMPLATE = SCRIPT_DIR / "chat_template.jinja"
 
 FORBIDDEN_CONTENT_TOKENS = (
@@ -62,7 +69,7 @@ def truncate_middle_out(input_ids, labels, max_seq_length, head=512):
     return input_ids[:head] + input_ids[-(max_seq_length - head):], \
            labels[:head] + labels[-(max_seq_length - head):]
 
-def load_base_model(model_path: str):
+def load_base_model(model_path: str, dtype: torch.dtype = torch.float16):
     """Loads CausalLM models (Qwen3, Llama, etc.) or VLM text-backbones (Ministral 3)."""
     cfg = AutoConfig.from_pretrained(model_path)
     archs = " ".join(getattr(cfg, "architectures", None) or []).lower()
@@ -71,7 +78,7 @@ def load_base_model(model_path: str):
     print(f"  Model loader: {loader.__name__} (architectures={getattr(cfg, 'architectures', None)})")
     return loader.from_pretrained(
         model_path,
-        dtype=torch.bfloat16,
+        dtype=dtype,
         device_map="auto",
     )
 
@@ -168,6 +175,117 @@ def verify_tokenization(raw_dataset, tokenized_dataset, tokenizer, n_show=3):
                       f"(assistant-only). Decoded head: {text[:100]!r}")
     print(f"  Mask verification passed for all samples; {total_unmasked} assistant tokens unmasked in total.")
 
+def _chunked_sdpa_block(q_c, k_c, v_c, mask_c, scale, start, end):
+    """Exact causal SDPA for a single query chunk using native GQA (no eager K/V expand)."""
+    if mask_c is not None:
+        return torch.nn.functional.scaled_dot_product_attention(
+            q_c, k_c, v_c, attn_mask=mask_c, scale=scale, enable_gqa=True
+        )
+    if start == 0:
+        return torch.nn.functional.scaled_dot_product_attention(
+            q_c, k_c, v_c, is_causal=True, scale=scale, enable_gqa=True
+        )
+    q_idx = torch.arange(start, end, device=q_c.device).unsqueeze(1)
+    k_idx = torch.arange(0, end, device=q_c.device).unsqueeze(0)
+    return torch.nn.functional.scaled_dot_product_attention(
+        q_c, k_c, v_c, attn_mask=(k_idx <= q_idx), scale=scale, enable_gqa=True
+    )
+
+
+def chunked_sdpa_forward(module, query, key, value, attention_mask, dropout=0.0, scaling=None, **kwargs):
+    """Fast, memory-bounded exact causal SDPA for long sequences on 16 GB ROCm GPUs.
+
+    Uses chunk=1024 native SDPA with enable_gqa=True (~2.1x faster than eager
+    512-token math attention). Only enables per-chunk gradient checkpointing for
+    very long sequences (q_len > 5600) to avoid double-checkpointing overhead on
+    typical ~4.5k-token samples while keeping worst-case ~7.1k samples under 16 GiB.
+    """
+    _b, _h, q_len, d = query.shape
+    scale = (1.0 / math.sqrt(d)) if scaling is None else scaling
+    chunk = 1024
+    outs = []
+    use_ckpt = module.training and query.requires_grad and q_len > 5600
+    for start in range(0, q_len, chunk):
+        end = min(start + chunk, q_len)
+        q_c = query[:, :, start:end, :]
+        k_c = key[:, :, :end, :]
+        v_c = value[:, :, :end, :]
+        mask_c = attention_mask[:, :, start:end, :end] if attention_mask is not None else None
+        if use_ckpt:
+            outs.append(checkpoint(_chunked_sdpa_block, q_c, k_c, v_c, mask_c, scale, start, end, use_reentrant=False))
+        else:
+            outs.append(_chunked_sdpa_block(q_c, k_c, v_c, mask_c, scale, start, end))
+    return torch.cat(outs, dim=2).transpose(1, 2).contiguous(), None
+
+
+def triton_flash_attn_forward(module, query, key, value, attention_mask, dropout=0.0, scaling=None, **kwargs):
+    """Causal GQA FlashAttention-2 in Triton for RDNA2 (gfx1030) and general CUDA/ROCm GPUs.
+
+    Falls back to chunked_sdpa_forward if a non-null padding mask or unsupported
+    head_dim/device/dtype is encountered.
+    """
+    if (
+        HAS_TRITON
+        and attention_mask is None
+        and query.is_cuda
+        and query.shape[2] == key.shape[2]
+        and query.shape[-1] in (32, 64, 128)
+        and query.dtype in (torch.float16, torch.bfloat16)
+    ):
+        out = triton_flash_attn(query, key, value, scaling=scaling)
+        return out.transpose(1, 2).contiguous(), None
+    return chunked_sdpa_forward(module, query, key, value, attention_mask, dropout=dropout, scaling=scaling, **kwargs)
+
+
+ALL_ATTENTION_FUNCTIONS["chunked_sdpa"] = chunked_sdpa_forward
+ALL_ATTENTION_FUNCTIONS["triton_flash"] = triton_flash_attn_forward
+
+
+class MaskedLMHeadTrainer(Trainer):
+    """Computes LM-head logits & cross-entropy ONLY on unmasked assistant tokens.
+
+    Mathematically identical to standard causal-LM cross-entropy, while cutting
+    Qwen3's 152K-vocab logits VRAM from ~2-4 GiB per step down to ~40 MiB at
+    8K context so full MAX_SEQ_LEN=8192 fits on the 16 GB RX 6800 XT.
+    """
+
+    loss_is_scaled_for_ga = False
+
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        self.loss_is_scaled_for_ga = False
+
+    def compute_loss(self, model, inputs, return_outputs=False, num_items_in_batch=None):
+        labels = inputs.get("labels")
+        if labels is None:
+            return super().compute_loss(
+                model, inputs, return_outputs=return_outputs, num_items_in_batch=num_items_in_batch
+            )
+        base = model.get_base_model() if hasattr(model, "get_base_model") else model
+        if not (hasattr(base, "model") and hasattr(base, "lm_head")):
+            return super().compute_loss(
+                model, inputs, return_outputs=return_outputs, num_items_in_batch=num_items_in_batch
+            )
+
+        fwd_kwargs = {k: v for k, v in inputs.items() if k != "labels"}
+        outputs = base.model(**fwd_kwargs, use_cache=False)
+        hidden_states = outputs.last_hidden_state
+
+        shift_hidden = hidden_states[:, :-1, :]
+        shift_labels = labels[:, 1:]
+        mask = shift_labels.ne(-100)
+
+        if mask.any():
+            masked_hidden = shift_hidden[mask]
+            masked_labels = shift_labels[mask]
+            logits = base.lm_head(masked_hidden).float()
+            loss = torch.nn.functional.cross_entropy(logits, masked_labels, reduction="mean")
+        else:
+            loss = hidden_states.sum() * 0.0
+
+        return (loss, outputs) if return_outputs else loss
+
+
 def main():
     parser = argparse.ArgumentParser(description="LoRA Fine-tuning for Icarus SLMs (Qwen3-4B / Ministral-3-3B) on ROCm")
     parser.add_argument("--model-path", type=str, default="huihui-ai/Huihui-Qwen3-4B-Instruct-2507-abliterated",
@@ -192,6 +310,12 @@ def main():
     parser.add_argument("--chat-template", type=Path, default=None,
                         help="Optional custom chat template .jinja (defaults to model's native template; pass training/chat_template.jinja for Ministral-3-3B-Base)")
     parser.add_argument("--dry-run", action="store_true", help="Perform setup and validation check without running training")
+    parser.add_argument("--precision", choices=("fp16", "bf16"), default="fp16",
+                        help="Training precision (fp16 is ~3x faster than bf16 on RX 6800 XT / gfx1030)")
+    parser.add_argument("--attn-backend", choices=("auto", "triton_flash", "chunked_sdpa", "sdpa"), default="auto",
+                        help="Attention implementation (auto uses triton_flash when Triton is available)")
+    parser.add_argument("--max-steps", type=int, default=-1,
+                        help="Optional max optimizer steps (-1 = full epochs)")
     parser.add_argument("--save-steps", type=int, default=0,
                         help="Save a resumable checkpoint every N optimizer steps (0 = save once per epoch)")
     parser.add_argument("--resume-from-checkpoint", type=str, default=None,
@@ -213,7 +337,8 @@ def main():
     print(f"Train Dataset:    {train_path}")
     print(f"Val Dataset:      {val_path if val_path.exists() else 'None'}")
     print(f"Output Directory: {args.output_dir}")
-    print(f"Precision:        bfloat16")
+    print(f"Precision:        {args.precision}")
+    print(f"Attention:        {args.attn_backend} (triton={HAS_TRITON})")
     print(f"LoRA Target:      q, k, v, o, gate, up, down (r={args.lora_r}, alpha={args.lora_alpha})")
     print(f"Effective Batch:  {args.batch_size * args.grad_accum}")
     print("=" * 70)
@@ -258,8 +383,16 @@ def main():
         return
 
     # 3. Model Loading
-    print(f"[3/5] Loading Base Model ({args.model_path}) in bfloat16...")
-    model = load_base_model(args.model_path)
+    model_dtype = torch.float16 if args.precision == "fp16" else torch.bfloat16
+    print(f"[3/5] Loading Base Model ({args.model_path}) in {args.precision}...")
+    model = load_base_model(args.model_path, dtype=model_dtype)
+    attn_impl = args.attn_backend
+    if attn_impl == "auto":
+        attn_impl = "triton_flash" if HAS_TRITON else ("chunked_sdpa" if args.max_seq_len > 4096 else "sdpa")
+    if attn_impl != "sdpa":
+        print(f"  Using {attn_impl} attention for max_seq_len={args.max_seq_len} (fits 16 GB ROCm VRAM).")
+        model.config._attn_implementation = attn_impl
+    model.config.use_cache = False
     model.gradient_checkpointing_enable(gradient_checkpointing_kwargs={"use_reentrant": False})
 
     # 4. LoRA Setup
@@ -292,7 +425,10 @@ def main():
         learning_rate=args.lr,
         lr_scheduler_type="cosine",
         warmup_steps=warmup_steps,
-        bf16=True,
+        max_steps=args.max_steps,
+        fp16=(args.precision == "fp16"),
+        bf16=(args.precision == "bf16"),
+        optim="adafactor",
         logging_steps=10,
         eval_strategy="epoch" if val_path.exists() else "no",
         save_strategy="steps" if args.save_steps > 0 else "epoch",
@@ -311,7 +447,7 @@ def main():
         pad_to_multiple_of=8,
     )
 
-    trainer = Trainer(
+    trainer = MaskedLMHeadTrainer(
         model=model,
         args=training_args,
         train_dataset=tokenized_dataset["train"],
