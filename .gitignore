@@ -1,0 +1,32 @@
+# Python / virtualenv
+.venv/
+__pycache__/
+*.pyc
+*.pyo
+.pytest_cache/
+
+# Model weights, checkpoints & exports
+*.gguf
+*.safetensors
+*.bin
+*.pt
+*.pth
+checkpoints/
+merged_model/
+models/
+
+# Training & eval runtime outputs
+runtime/
+logs/
+data/raw/
+data/processed/
+wandb/
+
+# Secrets & local config
+.env
+.env.*
+
+# Editor / OS
+.vscode/
+.idea/
+.DS_Store
