@@ -75,7 +75,8 @@ def main() -> int:
     parser = argparse.ArgumentParser(description="Evaluate Icarus GGUF on the 10 held-out eval cards.")
     parser.add_argument("--model", type=Path, default=REPO_ROOT / "merged_model" / "gguf" / "icarus-base-q4_k_m.gguf")
     parser.add_argument("--port", type=int, default=8091)
-    parser.add_argument("--ngl", type=int, default=0, help="GPU layers to offload (default 0 until llama-server is built for gfx1030)")
+    parser.add_argument("--device", default="Vulkan0", help="llama-server backend device (e.g. Vulkan0, ROCm0, or none for CPU)")
+    parser.add_argument("--ngl", type=int, default=99, help="GPU layers to offload (ignored/0 when --device none)")
     parser.add_argument("--url", default=None, help="Connect to an already-running llama-server URL")
     parser.add_argument("--out", type=Path, default=REPO_ROOT / "runtime" / "eval" / "stage1_heldout.json")
     args = parser.parse_args()
@@ -84,13 +85,16 @@ def main() -> int:
     url = args.url or f"http://127.0.0.1:{args.port}"
     try:
         if args.url is None:
+            ngl = 0 if args.device.lower() == "none" else args.ngl
             cmd = [
                 "llama-server",
                 "-m", str(args.model),
                 "--port", str(args.port),
                 "-c", "4096",
-                "-ngl", str(args.ngl),
+                "-ngl", str(ngl),
             ]
+            if args.device.lower() != "none":
+                cmd.extend(["--device", args.device])
             print(f"Starting llama-server: {' '.join(cmd)}")
             proc = subprocess.Popen(cmd, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, text=True)
             _wait_ready(url, timeout=90)
