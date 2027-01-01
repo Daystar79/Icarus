@@ -61,9 +61,20 @@ def main() -> None:
     torch_dtype = torch.float16 if args.dtype == "fp16" else torch.bfloat16
     print(f"Loading base model from {args.base_model} ({args.dtype})...")
     try:
-        base_model = base_cls.from_pretrained(str(args.base_model), dtype=torch_dtype, device_map="cpu")
+        base_model = base_cls.from_pretrained(
+            str(args.base_model),
+            dtype=torch_dtype,
+            device_map="cpu",
+            local_files_only=True,
+            use_kernels=False,
+        )
     except Exception:
-        base_model = AutoModelForCausalLM.from_pretrained(str(args.base_model), dtype=torch_dtype, device_map="cpu")
+        base_model = AutoModelForCausalLM.from_pretrained(
+            str(args.base_model),
+            dtype=torch_dtype,
+            device_map="cpu",
+            local_files_only=True,
+        )
 
     print(f"Loading and merging adapter from {args.adapter_dir}...")
     model = PeftModel.from_pretrained(base_model, str(args.adapter_dir))
@@ -71,7 +82,7 @@ def main() -> None:
 
     args.merged_dir.mkdir(parents=True, exist_ok=True)
     model.save_pretrained(str(args.merged_dir), safe_serialization=True)
-    tokenizer = AutoTokenizer.from_pretrained(str(args.adapter_dir))
+    tokenizer = AutoTokenizer.from_pretrained(str(args.adapter_dir), local_files_only=True)
     tokenizer.save_pretrained(str(args.merged_dir))
     print(f"Saved merged model to {args.merged_dir}")
 

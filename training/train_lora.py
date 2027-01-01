@@ -110,7 +110,9 @@ def freeze_vision_modules(model: Any) -> int:
 def _register_triton_attention() -> str:
     """Register RDNA2 causal GQA Triton FlashAttention-2 into transformers.
 
-    Returns ``"triton_flash"`` if Triton is available, otherwise ``"sdpa"``.
+    Named ``"triton_gqa"`` (without ``"flash"``) so transformers 5.x does not
+    attempt to lazy-import hub flash-attn kernels during model construction.
+    Returns ``"triton_gqa"`` if Triton is available, otherwise ``"sdpa"``.
     """
     import torch
     from transformers.modeling_utils import ALL_ATTENTION_FUNCTIONS
@@ -125,7 +127,7 @@ def _register_triton_attention() -> str:
 
     sdpa_fn = ALL_ATTENTION_FUNCTIONS.get("sdpa")
 
-    def triton_flash_attn_forward(module, query, key, value, attention_mask, dropout=0.0, scaling=None, **kwargs):
+    def triton_gqa_forward(module, query, key, value, attention_mask, dropout=0.0, scaling=None, **kwargs):
         if (
             attention_mask is None
             and query.is_cuda
@@ -139,28 +141,32 @@ def _register_triton_attention() -> str:
             return sdpa_fn(module, query, key, value, attention_mask, dropout=dropout, scaling=scaling, **kwargs)
         raise RuntimeError("No SDPA fallback available for masked/unsupported attention shape.")
 
-    ALL_ATTENTION_FUNCTIONS["triton_flash"] = triton_flash_attn_forward
-    return "triton_flash"
+    ALL_ATTENTION_FUNCTIONS["triton_gqa"] = triton_gqa_forward
+    return "triton_gqa"
 
 
 def load_base_model(model_path: str, dtype: Any, attn_implementation: str = "triton_flash"):
-    """Load Ministral-3-3B-Base-2512 as a multimodal causal LM when supported."""
+    """Load Ministral-3-3B-Base-2512 as a multimodal image-text-to-text model."""
     from transformers import AutoModelForCausalLM
 
-    if attn_implementation == "triton_flash":
-        attn_implementation = _register_triton_attention()
+    target_attn = attn_implementation
+    if attn_implementation in ("triton_flash", "triton_gqa"):
+        target_attn = _register_triton_attention()
 
-    kwargs = {"dtype": dtype, "device_map": "auto", "attn_implementation": attn_implementation}
-    try:
-        from transformers import AutoModelForImageTextToText  # type: ignore
+    kwargs = {"dtype": dtype, "device_map": "auto", "attn_implementation": "sdpa", "local_files_only": True, "use_kernels": False}
+    from transformers import AutoModelForImageTextToText  # type: ignore
 
-        return AutoModelForImageTextToText.from_pretrained(model_path, **kwargs)
-    except Exception:
-        try:
-            return AutoModelForCausalLM.from_pretrained(model_path, **kwargs)
-        except Exception:
-            kwargs.pop("attn_implementation", None)
-            return AutoModelForCausalLM.from_pretrained(model_path, **kwargs)
+    model = AutoModelForImageTextToText.from_pretrained(model_path, **kwargs)
+
+    if target_attn == "triton_gqa":
+        # Set attention backend after construction so transformers 5.x accepts the custom registry key.
+        model.config._attn_implementation = "triton_gqa"
+        if hasattr(model.config, "text_config") and model.config.text_config is not None:
+            model.config.text_config._attn_implementation = "triton_gqa"
+        for mod in model.modules():
+            if hasattr(mod, "config") and hasattr(mod.config, "_attn_implementation"):
+                mod.config._attn_implementation = "triton_gqa"
+    return model
 
 
 def main() -> None:
@@ -181,20 +187,22 @@ def main() -> None:
     parser.add_argument("--lora-alpha", type=int, default=32)
     parser.add_argument("--lora-dropout", type=float, default=0.05)
     parser.add_argument("--seed", type=int, default=42)
+    parser.add_argument("--save-steps", type=int, default=15, help="Save & eval checkpoint every N optimizer steps for safe pause/resume")
+    parser.add_argument("--resume", action="store_true", help="Auto-resume from the latest checkpoint-* in --output-dir")
     args = parser.parse_args()
 
     if args.epochs > 2:
         raise SystemExit(f"Refusing --epochs={args.epochs}: Icarus caps base runs at <= 2 epochs to prevent overfitting.")
 
     os.environ.setdefault("HSA_OVERRIDE_GFX_VERSION", "10.3.0")
-    os.environ.setdefault("PYTORCH_CUDA_ALLOC_CONF", "expandable_segments:True")
+    os.environ.setdefault("PYTORCH_ALLOC_CONF", "expandable_segments:True")
 
     import torch
     from datasets import Dataset
     from peft import LoraConfig, get_peft_model
     from transformers import AutoTokenizer, DataCollatorForSeq2Seq, Trainer, TrainingArguments
 
-    tokenizer = AutoTokenizer.from_pretrained(str(args.base_model))
+    tokenizer = AutoTokenizer.from_pretrained(str(args.base_model), fix_mistral_regex=True, local_files_only=True)
     if tokenizer.pad_token is None:
         tokenizer.pad_token = tokenizer.eos_token
     if args.chat_template.is_file():
@@ -235,22 +243,23 @@ def main() -> None:
         gradient_accumulation_steps=args.grad_accum,
         learning_rate=args.lr,
         lr_scheduler_type="cosine",
-        warmup_ratio=0.05,
+        warmup_steps=5,
         fp16=(args.dtype == "fp16"),
         bf16=(args.dtype == "bf16"),
         max_grad_norm=1.0,
-        group_by_length=True,
         gradient_checkpointing=True,
         gradient_checkpointing_kwargs={"use_reentrant": False},
         optim="adamw_torch_fused",
         dataloader_num_workers=4,
-        logging_steps=10,
-        eval_strategy="epoch",
-        save_strategy="epoch",
+        logging_steps=5,
+        eval_strategy="steps",
+        eval_steps=args.save_steps,
+        save_strategy="steps",
+        save_steps=args.save_steps,
         load_best_model_at_end=True,
         metric_for_best_model="eval_loss",
         greater_is_better=False,
-        save_total_limit=2,
+        save_total_limit=3,
         report_to="none",
         seed=args.seed,
     )
@@ -268,7 +277,20 @@ def main() -> None:
         eval_dataset=val_ds,
         data_collator=collator,
     )
-    trainer.train()
+
+    resume_ckpt: str | None = None
+    if args.resume:
+        ckpts = sorted(
+            args.output_dir.glob("checkpoint-*"),
+            key=lambda p: int(p.name.split("-")[-1]) if p.name.split("-")[-1].isdigit() else -1,
+        )
+        if ckpts:
+            resume_ckpt = str(ckpts[-1])
+            print(f"Resuming from checkpoint: {resume_ckpt}")
+        else:
+            print("No checkpoint-* found; starting from scratch.")
+
+    trainer.train(resume_from_checkpoint=resume_ckpt)
     best_dir = args.output_dir / "best_adapter"
     trainer.model.save_pretrained(str(best_dir))
     tokenizer.save_pretrained(str(best_dir))
