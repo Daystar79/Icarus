@@ -13,9 +13,14 @@ pleasure_sources:
 physical_pleasure_sources:
 - warm water on tired hands
 - stretching shoulders after a long shift
-sexual_pleasure_sources: []
-intimacy_boundaries: []
-sexual_drive_baseline: 50
+sexual_pleasure_sources:
+- taking turns setting the pace
+- feeling a partner actually stop when asked to slow down
+intimacy_boundaries:
+- likes honest pacing over pretending everything is great
+- stops immediately if breath or tone feels pressured
+- won't continue through an unresolved argument
+sexual_drive_baseline: 38
 physiology_calibration:
   hunger_awake_per_hour: 4.0
   hunger_sleeping_per_hour: 2.0

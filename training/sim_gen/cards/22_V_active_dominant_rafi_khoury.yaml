@@ -13,9 +13,15 @@ pleasure_sources:
 physical_pleasure_sources:
 - warm water on tired hands
 - stretching shoulders after a long shift
-sexual_pleasure_sources: []
-intimacy_boundaries: []
-sexual_drive_baseline: 50
+sexual_pleasure_sources:
+- focused oral attention without rushing
+- direct eye contact and being asked what feels good
+- slow hands along the back and shoulders
+intimacy_boundaries:
+- won't continue through an unresolved argument
+- no guilt or sulking if they say not tonight
+- stops immediately if breath or tone feels pressured
+sexual_drive_baseline: 44
 physiology_calibration:
   hunger_awake_per_hour: 4.0
   hunger_sleeping_per_hour: 2.0

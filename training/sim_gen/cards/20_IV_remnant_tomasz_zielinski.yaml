@@ -13,9 +13,14 @@ pleasure_sources:
 physical_pleasure_sources:
 - warm water on tired hands
 - stretching shoulders after a long shift
-sexual_pleasure_sources: []
-intimacy_boundaries: []
-sexual_drive_baseline: 50
+sexual_pleasure_sources:
+- feeling a partner actually stop when asked to slow down
+- low unhurried voice close to the ear
+- firm grip at the hips or waist
+intimacy_boundaries:
+- no rushing past warm-up when tired or distracted
+- no rough grip on the throat or neck
+sexual_drive_baseline: 74
 physiology_calibration:
   hunger_awake_per_hour: 4.0
   hunger_sleeping_per_hour: 2.0

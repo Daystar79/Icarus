@@ -57,13 +57,13 @@ def _wait_ready(url: str, timeout: int = 60) -> None:
     raise RuntimeError(f"llama-server did not become healthy at {url} within {timeout}s")
 
 
-def _chat(url: str, system: str, user: str, max_tokens: int = 420) -> str:
+def _chat(url: str, system: str, user: str, max_tokens: int = 420, temperature: float = 0.0) -> str:
     payload = {
         "messages": [
             {"role": "system", "content": system},
             {"role": "user", "content": user},
         ],
-        "temperature": 0.4,
+        "temperature": temperature,
         "max_tokens": max_tokens,
     }
     r = requests.post(f"{url}/v1/chat/completions", json=payload, timeout=120)
@@ -78,6 +78,8 @@ def main() -> int:
     parser.add_argument("--device", default="Vulkan0", help="llama-server backend device (e.g. Vulkan0, ROCm0, or none for CPU)")
     parser.add_argument("--ngl", type=int, default=99, help="GPU layers to offload (ignored/0 when --device none)")
     parser.add_argument("--url", default=None, help="Connect to an already-running llama-server URL")
+    parser.add_argument("--temperature", type=float, default=0.0)
+    parser.add_argument("--require-think", action="store_true", help="Count missing [THINK]...[/THINK] as an error on beats where beat.require_think is true")
     parser.add_argument("--out", type=Path, default=REPO_ROOT / "runtime" / "eval" / "stage1_heldout.json")
     args = parser.parse_args()
 
@@ -128,28 +130,32 @@ def main() -> int:
                     "scene_note": beat.context_note,
                 }
                 user_prompt = json.dumps(request, ensure_ascii=False)
-                raw = _chat(url, SYSTEM_PROMPT, user_prompt)
+                raw = _chat(url, SYSTEM_PROMPT, user_prompt, temperature=args.temperature)
                 cand = _strip_fences(raw)
                 errs = validate_decision(request, cand, require_nonempty_appraisal=False)
+                has_think = False
                 is_timer = beat.kind == "behavior_timer"
                 if is_timer:
                     timer_total += 1
                     if not any("says" in e or "reply" in e for e in errs):
                         timer_clean += 1
-                if not errs:
-                    passed += 1
-                else:
-                    for e in errs:
-                        err_counter[e.split(":")[0]] += 1
                 try:
                     t, j = split_think_and_json(cand)
                     if t:
+                        has_think = True
                         think_count += 1
                     d = json.loads(j)
                     if isinstance(d.get("appraisal"), dict) and len(d["appraisal"]) > 0:
                         nonempty_app += 1
                 except Exception:
                     pass
+                if args.require_think and beat.require_think and not has_think:
+                    errs.append("Missing required [THINK]...[/THINK] block")
+                if not errs:
+                    passed += 1
+                else:
+                    for e in errs:
+                        err_counter[e.split(":")[0]] += 1
                 details.append(
                     {
                         "card": entry["file"],
@@ -157,6 +163,7 @@ def main() -> int:
                         "mode": entry["mode"],
                         "beat": beat.beat_id,
                         "kind": beat.kind,
+                        "has_think": has_think,
                         "valid": len(errs) == 0,
                         "errors": errs,
                     }

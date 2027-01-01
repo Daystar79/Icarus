@@ -13,9 +13,15 @@ pleasure_sources:
 physical_pleasure_sources:
 - warm water on tired hands
 - stretching shoulders after a long shift
-sexual_pleasure_sources: []
-intimacy_boundaries: []
-sexual_drive_baseline: 50
+sexual_pleasure_sources:
+- playful teasing before real heat
+- low unhurried voice close to the ear
+- feeling a partner actually stop when asked to slow down
+intimacy_boundaries:
+- pulls back from teasing that turns mocking
+- keeps phones and outside work completely out of bed
+- likes honest pacing over pretending everything is great
+sexual_drive_baseline: 38
 physiology_calibration:
   hunger_awake_per_hour: 4.0
   hunger_sleeping_per_hour: 2.0

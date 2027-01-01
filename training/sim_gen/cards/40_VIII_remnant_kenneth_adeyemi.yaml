@@ -13,9 +13,14 @@ pleasure_sources:
 physical_pleasure_sources:
 - warm water on tired hands
 - stretching shoulders after a long shift
-sexual_pleasure_sources: []
-intimacy_boundaries: []
-sexual_drive_baseline: 50
+sexual_pleasure_sources:
+- direct eye contact and being asked what feels good
+- playful teasing before real heat
+- whispered honest feedback in the moment
+intimacy_boundaries:
+- needs a pause and water if overheated or dizzy
+- no guilt or sulking if they say not tonight
+sexual_drive_baseline: 52
 physiology_calibration:
   hunger_awake_per_hour: 4.0
   hunger_sleeping_per_hour: 2.0

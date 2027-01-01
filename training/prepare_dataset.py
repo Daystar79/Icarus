@@ -26,15 +26,22 @@ def main() -> int:
         "--inputs",
         nargs="+",
         type=Path,
-        default=[
-            REPO_ROOT / "data" / "raw" / "day_gen_agy.jsonl",
-            REPO_ROOT / "data" / "raw" / "day_gen_vibe.jsonl",
-        ],
+        default=None,
     )
     parser.add_argument("--out-dir", type=Path, default=REPO_ROOT / "data" / "processed")
+    parser.add_argument(
+        "--include-adult",
+        action="store_true",
+        help="Also include data/raw/adult_gen_*.jsonl (only used when --inputs is not given)",
+    )
     parser.add_argument("--val-cards", type=int, default=4, help="Number of train cards held out for epoch val loss")
     parser.add_argument("--seed", type=int, default=42)
     args = parser.parse_args()
+    if args.inputs is None:
+        raw_dir = REPO_ROOT / "data" / "raw"
+        args.inputs = [raw_dir / "day_gen_agy.jsonl", raw_dir / "day_gen_vibe.jsonl"]
+        if args.include_adult:
+            args.inputs += sorted(raw_dir.glob("adult_gen_*.jsonl"))
 
     rows: list[dict] = []
     skipped = 0

@@ -13,9 +13,14 @@ pleasure_sources:
 physical_pleasure_sources:
 - warm water on tired hands
 - stretching shoulders after a long shift
-sexual_pleasure_sources: []
-intimacy_boundaries: []
-sexual_drive_baseline: 50
+sexual_pleasure_sources:
+- feeling a partner actually stop when asked to slow down
+- warm skin-to-skin stillness before moving faster
+intimacy_boundaries:
+- prefers gentle pressure early and clearer asks before faster movement
+- prefers to say yes out loud before escalating
+- needs lights low or curtains shut to fully relax
+sexual_drive_baseline: 62
 physiology_calibration:
   hunger_awake_per_hour: 4.0
   hunger_sleeping_per_hour: 2.0

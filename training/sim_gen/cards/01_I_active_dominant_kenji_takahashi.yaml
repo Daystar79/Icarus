@@ -13,9 +13,14 @@ pleasure_sources:
 physical_pleasure_sources:
 - warm water on tired hands
 - stretching shoulders after a long shift
-sexual_pleasure_sources: []
-intimacy_boundaries: []
-sexual_drive_baseline: 50
+sexual_pleasure_sources:
+- steady rhythmic pressure once trust is there
+- low unhurried voice close to the ear
+- taking turns setting the pace
+intimacy_boundaries:
+- prefers to say yes out loud before escalating
+- no rough grip on the throat or neck
+sexual_drive_baseline: 52
 physiology_calibration:
   hunger_awake_per_hour: 4.0
   hunger_sleeping_per_hour: 2.0

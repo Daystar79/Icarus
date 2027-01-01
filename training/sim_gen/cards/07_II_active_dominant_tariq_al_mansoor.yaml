@@ -13,9 +13,13 @@ pleasure_sources:
 physical_pleasure_sources:
 - warm water on tired hands
 - stretching shoulders after a long shift
-sexual_pleasure_sources: []
-intimacy_boundaries: []
-sexual_drive_baseline: 50
+sexual_pleasure_sources:
+- warm skin-to-skin stillness before moving faster
+- being held close afterward while breathing slows
+intimacy_boundaries:
+- needs lights low or curtains shut to fully relax
+- dislikes being told what they feel or when to finish
+sexual_drive_baseline: 62
 physiology_calibration:
   hunger_awake_per_hour: 4.0
   hunger_sleeping_per_hour: 2.0
